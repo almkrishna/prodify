@@ -1,0 +1,7 @@
+node_modules
+dist
+dist-ssr
+backend/.venv
+backend/alembic/versions
+docs
+package-lock.json

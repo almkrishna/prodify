@@ -1,0 +1,52 @@
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel
+
+from app.modules.activities.schemas import ActivityResponse
+
+
+class TodaySummary(BaseModel):
+    study_hours: float
+    coding_hours: float
+    total_learning_hours: float
+    problems_solved: int
+    sessions: int
+
+
+class StreakSummary(BaseModel):
+    current: int
+    longest: int
+
+
+class ConsistencySummary(BaseModel):
+    week_start: date
+    week_end: date
+    target_days: int
+    days_active: int
+    days_remaining: int
+    status: Literal["achieved", "on_track", "at_risk", "missed"]
+    weeks_streak: int
+    active_weekdays: list[int]
+
+
+class GoalProgressSummary(BaseModel):
+    completed: float
+    active_goals: int
+
+
+class MiniChartPoint(BaseModel):
+    activity_date: date
+    study_hours: float
+    coding_hours: float
+
+
+class DashboardResponse(BaseModel):
+    today: TodaySummary
+    streak: StreakSummary
+    consistency: ConsistencySummary
+    goal_progress: GoalProgressSummary | None
+    recent_activities: list[ActivityResponse]
+    mini_chart: list[MiniChartPoint]
+    due_reviews: int
+    has_activity_data: bool
