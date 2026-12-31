@@ -2,7 +2,8 @@
 
 The ladder is 3, 7 and 30 days after the session. The answer decides the next step:
 
-- remembered: move up to the next stage.
+- remembered: move up to the next stage. After a late answer the full gap between the two
+              stages still applies, so the same question never comes straight back.
 - partly:     same stage once more, at most a week later.
 - forgot:     start the ladder again from today.
 
@@ -56,7 +57,11 @@ def next_check(
         else:
             step += 1
             if step < len(REVIEW_STAGES):
-                due = max(anchor + timedelta(days=REVIEW_STAGES[step]), answer.answered_on)
+                gap = REVIEW_STAGES[step] - REVIEW_STAGES[step - 1]
+                due = max(
+                    anchor + timedelta(days=REVIEW_STAGES[step]),
+                    answer.answered_on + timedelta(days=gap),
+                )
 
     while step < len(REVIEW_STAGES):
         if (today - due).days <= PROMPT_GRACE_DAYS:

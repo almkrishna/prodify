@@ -24,6 +24,7 @@ from app.modules.review.schemas import (
 )
 from app.shared.consistency import calculate_weekly_consistency
 from app.shared.dates import local_date, today_in_timezone, week_bounds
+from app.shared.names import total_by_name
 
 MAX_PROMPTS = 8
 MIN_DAYS_FOR_TREND = 2  # full days of the week needed before judging it against the last
@@ -112,10 +113,7 @@ class ReviewService:
             a.duration_minutes for a in activities if a.activity_type == ActivityType.CODING
         )
         focus_values = [a.focus_rating for a in activities if a.focus_rating is not None]
-        subject_minutes: Counter[str] = Counter()
-        for activity in activities:
-            if activity.subject:
-                subject_minutes[activity.subject] += activity.duration_minutes
+        subjects = total_by_name((a.subject, a.duration_minutes) for a in activities)
 
         return PeriodStats(
             start_date=start,
@@ -129,7 +127,7 @@ class ReviewService:
                 a.coding_details.problems_solved for a in activities if a.coding_details
             ),
             average_focus=round(sum(focus_values) / len(focus_values), 1) if focus_values else None,
-            top_subject=subject_minutes.most_common(1)[0][0] if subject_minutes else None,
+            top_subject=subjects[0][0] if subjects else None,
             takeaways_written=sum(1 for a in activities if a.takeaway),
         )
 
@@ -255,13 +253,9 @@ class ReviewService:
         if trend is not None:
             suggestions.append(trend)
 
-        display_names: dict[str, str] = {}
-        study_counts: Counter[str] = Counter()
-        for activity in recent_activities:
-            if activity.activity_type == ActivityType.STUDY and activity.subject:
-                key = activity.subject.lower()
-                display_names.setdefault(key, activity.subject)
-                study_counts[key] += 1
+        studied = total_by_name(
+            (a.subject, 1) for a in recent_activities if a.activity_type == ActivityType.STUDY
+        )
         practised = {
             (a.subject or "").lower()
             for a in recent_activities
@@ -269,10 +263,9 @@ class ReviewService:
         } | {
             (a.coding_details.language or "").lower() for a in recent_activities if a.coding_details
         }
-        for subject, count in study_counts.most_common():
-            if subject in practised or count < 3:
+        for name, count in studied:
+            if name.lower() in practised or count < 3:
                 continue
-            name = display_names[subject]
             suggestions.append(
                 Suggestion(
                     kind="practice",

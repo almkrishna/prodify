@@ -26,12 +26,14 @@ export const SESSION_EXPIRED_EVENT = 'prodify:session-expired'
 httpClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    const status = error?.response?.status
-    const url: string = error?.config?.url ?? ''
-    const hadToken = Boolean(tokenStorage.get())
-
-    // A 401 on a protected call means the token is stale (expired or password changed).
-    if (status === 401 && hadToken && !url.includes('/auth/login')) {
+    const token = tokenStorage.get()
+    // A 401 means the token is stale (expired, or the password changed). Ignore it when a
+    // newer token has been stored since: a slow request must not sign the user out.
+    if (
+      error?.response?.status === 401 &&
+      token &&
+      error.config?.headers?.Authorization === `Bearer ${token}`
+    ) {
       tokenStorage.clear()
       window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
     }

@@ -21,11 +21,25 @@ Prodify has two parts:
 
 | Tool | Version | Notes |
 | --- | --- | --- |
-| Node.js | 20 or newer | `npm` ships with it |
+| Node.js | 20.19+ or 22.12+ | `npm` ships with it |
 | Python | 3.12 or newer | 3.13 is used in development |
 | Git | any | optional, for version control |
 | MySQL 8 | optional | production database; SQLite is the zero-config default |
 | Microsoft Edge or Chrome | any | only needed for the end-to-end test script |
+
+---
+
+# The short way
+
+`run.bat` (Windows) or `npm start` does everything below, skips what is already done, and picks free ports when 8000 or 5173 are taken. `npm start -- --help` lists the options. The rest of this guide is the same setup by hand.
+
+Commands for an existing installation, from `backend/` with the virtual environment active:
+
+| Command | What it does |
+| --- | --- |
+| `python -m app.cli seed-demo` | demo account with months of data (refused in production) |
+| `python -m app.cli reset-password <email>` | sets a new password and signs out every device |
+| `python -m app.cli backup` | copies the SQLite database to `backend/backups/`, keeps the last 10 |
 
 ---
 
@@ -45,7 +59,7 @@ On macOS/Linux use `source .venv/bin/activate` and `cp` instead of `copy`.
 
 Verify:
 
-- `http://127.0.0.1:8000/health` returns `{"status":"ok"}`
+- `http://127.0.0.1:8000/health` returns `{"status":"ok","service":"prodify","version":"…"}`
 - `http://127.0.0.1:8000/docs` shows the OpenAPI UI (only when `DEBUG=true`)
 
 ## Environment variables (`backend/.env`)
@@ -114,9 +128,10 @@ Build for production with `npm run build`; the output is in `dist/`.
 
 | Command | What it does |
 | --- | --- |
-| `npm run check` | typecheck + lint + unit tests + production build |
+| `npm start` | installs, migrates and runs everything |
+| `npm run check` | all tests, lint, format and build side by side; add `-- --e2e` for the browser tests |
 | `npm run test` | Vitest unit tests |
-| `npm run test:e2e` | Browser end-to-end test (needs backend and preview running; see Testing Guide) |
+| `npm run test:e2e` | Browser tests; starts its own servers and database |
 | `npm run format` | Prettier over the repository |
 | `backend: pytest` | Backend test suite (SQLite in memory, no setup) |
 | `backend: ruff check app tests alembic` | Lint |

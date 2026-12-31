@@ -2,6 +2,45 @@
 
 All notable changes to Prodify. Dates are ISO (YYYY-MM-DD).
 
+## 1.2.0 — 2026-12-31
+
+### Added
+
+- **One command to run everything**: `run.bat` or `npm start` installs, configures, migrates (after a backup), starts both servers on free ports and opens the browser. Options: `--demo`, `--preview`, `--setup-only`, `--no-open`.
+- `npm run check` runs every test and check side by side; `npm run test:e2e` now starts its own API and throwaway database.
+- **Undo** for deleted sessions and removed coding details; confirmation dialog for goals.
+- **Goals** can be limited to a subject and a start date, and show the weekly pace they need next to the pace you have.
+- **Recall checks adapt**: remembered moves on, partly asks again within a week, forgot starts over.
+- **Analytics**: 12-month and 13-week ranges, totals compared with the period before, ranked subjects that lead to their sessions, a year heatmap, a table view, problems solved per period.
+- Timer shown in the header on every page; a stopped session is kept until it is saved, also across a reload.
+- Coding fields in the session form, suggestions from words used before, filters kept in the address, sessions grouped by day.
+- Sessions renew themselves while the app is in use, for at most 30 days. Signing out reaches other tabs.
+- Notice when the device and the account are in different time zones; every IANA zone can be chosen.
+- Landing page sections, bottom navigation on phones, toasts, error and not-found pages, app icons and manifest.
+- `python -m app.cli`: `seed-demo`, `reset-password`, `backup`.
+
+### Changed
+
+- Charts use thin stacked bars on one axis in a palette checked for colour blindness; pies became ranked bars. The chart library loads after the page itself.
+- The weekly review compares with the same weekday last week, so a Tuesday is not measured against a full week.
+- Styles moved into CSS layers. Unlayered rules used to override Tailwind on the landing page.
+- The landing animation stops when scrolled out of view or when reduced motion is on.
+
+### Fixed
+
+- A recall check answered late came back immediately; the next one now waits its full gap.
+- A prefilled session name could arrive while typing and end up glued to the text.
+- A session logged while the list was still loading did not show up until a reload.
+- "SQL" and "sql" were counted as different subjects.
+- A server outage signed people out; the token is now kept and the app offers to retry.
+- Every Vitest file failed when the terminal's folder path started with a lowercase drive letter.
+- Many smaller backend errors, each with a regression test in `backend/tests/test_regressions.py`.
+
+### Security
+
+- PyJWT, Starlette and python-dotenv updated for published advisories; `npm audit` and `pip-audit` report nothing.
+- The start script replaces the placeholder JWT secret with a random one.
+
 ## 1.1.0 — 2026-10-18
 
 ### Added

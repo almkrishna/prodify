@@ -1,65 +1,61 @@
 /* oxlint-disable react/only-export-components -- route table, not a component module */
 import { lazy } from 'react'
-import { Navigate, createBrowserRouter } from 'react-router-dom'
+import { createBrowserRouter } from 'react-router-dom'
 
 import { ProtectedRoute } from '../features/auth/components/ProtectedRoute'
+import { ErrorPage, NotFoundPage } from './ErrorPage'
+import { RootLayout } from './RootLayout'
 
+const LandingPage = lazy(() =>
+  import('../features/landing/pages/LandingPage').then((m) => ({ default: m.LandingPage })),
+)
 const LoginPage = lazy(() =>
-  import('../features/auth/pages/LoginPage').then((module) => ({ default: module.LoginPage })),
+  import('../features/auth/pages/LoginPage').then((m) => ({ default: m.LoginPage })),
 )
 const RegisterPage = lazy(() =>
-  import('../features/auth/pages/RegisterPage').then((module) => ({
-    default: module.RegisterPage,
-  })),
+  import('../features/auth/pages/RegisterPage').then((m) => ({ default: m.RegisterPage })),
 )
 const DashboardPage = lazy(() =>
-  import('../features/dashboard/pages/DashboardPage').then((module) => ({
-    default: module.DashboardPage,
-  })),
+  import('../features/dashboard/pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
 )
 const ActivitiesPage = lazy(() =>
-  import('../features/activities/pages/ActivitiesPage').then((module) => ({
-    default: module.ActivitiesPage,
-  })),
-)
-const GoalsPage = lazy(() =>
-  import('../features/goals/pages/GoalsPage').then((module) => ({ default: module.GoalsPage })),
-)
-const AnalyticsPage = lazy(() =>
-  import('../features/analytics/pages/AnalyticsPage').then((module) => ({
-    default: module.AnalyticsPage,
+  import('../features/activities/pages/ActivitiesPage').then((m) => ({
+    default: m.ActivitiesPage,
   })),
 )
 const ReviewPage = lazy(() =>
-  import('../features/review/pages/ReviewPage').then((module) => ({ default: module.ReviewPage })),
+  import('../features/review/pages/ReviewPage').then((m) => ({ default: m.ReviewPage })),
+)
+const AnalyticsPage = lazy(() =>
+  import('../features/analytics/pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })),
+)
+const GoalsPage = lazy(() =>
+  import('../features/goals/pages/GoalsPage').then((m) => ({ default: m.GoalsPage })),
 )
 const SettingsPage = lazy(() =>
-  import('../features/settings/pages/SettingsPage').then((module) => ({
-    default: module.SettingsPage,
-  })),
+  import('../features/settings/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 )
-const LandingPage = lazy(() =>
-  import('../features/landing/pages/LandingPage').then((module) => ({
-    default: module.LandingPage,
-  })),
-)
-
-const protectedRoutes: { path: string; element: React.ReactNode }[] = [
-  { path: '/dashboard', element: <DashboardPage /> },
-  { path: '/activities', element: <ActivitiesPage /> },
-  { path: '/review', element: <ReviewPage /> },
-  { path: '/goals', element: <GoalsPage /> },
-  { path: '/analytics', element: <AnalyticsPage /> },
-  { path: '/settings', element: <SettingsPage /> },
-]
 
 export const router = createBrowserRouter([
-  { path: '/', element: <LandingPage /> },
-  { path: '/login', element: <LoginPage /> },
-  { path: '/register', element: <RegisterPage /> },
-  ...protectedRoutes.map(({ path, element }) => ({
-    path,
-    element: <ProtectedRoute>{element}</ProtectedRoute>,
-  })),
-  { path: '*', element: <Navigate to="/dashboard" replace /> },
+  {
+    element: <RootLayout />,
+    errorElement: <ErrorPage />,
+    children: [
+      { path: '/', element: <LandingPage /> },
+      { path: '/login', element: <LoginPage /> },
+      { path: '/register', element: <RegisterPage /> },
+      {
+        element: <ProtectedRoute />,
+        children: [
+          { path: '/dashboard', element: <DashboardPage /> },
+          { path: '/activities', element: <ActivitiesPage /> },
+          { path: '/review', element: <ReviewPage /> },
+          { path: '/analytics', element: <AnalyticsPage /> },
+          { path: '/goals', element: <GoalsPage /> },
+          { path: '/settings', element: <SettingsPage /> },
+        ],
+      },
+      { path: '*', element: <NotFoundPage /> },
+    ],
+  },
 ])

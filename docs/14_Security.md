@@ -85,7 +85,7 @@ Prodify is a single-tenant-per-user web application. Each user's sessions, goals
 | Gap | Risk | Plan |
 | --- | --- | --- |
 | Token in `localStorage` | XSS could exfiltrate it | Move to `httpOnly` cookie with CSRF token |
-| No refresh tokens | Users are signed out after 60 minutes | Short access + rotating refresh tokens |
+| Renewed access tokens instead of rotating refresh tokens | A stolen token can be renewed until 30 days after sign-in or a password change | Rotating refresh tokens in an `httpOnly` cookie |
 | No email verification / password reset | Account recovery requires support | Add signed, time-limited email links |
 | In-process rate limiter | Not shared across instances | Redis-backed limiter behind the same interface |
 | No audit log | Hard to investigate abuse | Log auth events with IP and user agent |

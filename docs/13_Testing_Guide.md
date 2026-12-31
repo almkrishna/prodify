@@ -2,19 +2,19 @@
 
 # Testing Guide
 
-Version 1.1 (2026-10-18)
+Version 1.2 (2026-12-31)
 
 ---
 
 # Purpose
 
-Prodify ships with three layers of automated tests. All three must pass before a change is considered done.
+Prodify ships with three layers of automated tests. All three must pass before a change is considered done. `npm run check -- --e2e` runs everything.
 
 | Layer | Tool | Location | Runtime |
 | --- | --- | --- | --- |
 | Backend API | pytest + FastAPI TestClient | `backend/tests/` | ~30 s |
 | Frontend units | Vitest | `src/**/*.test.ts` | ~1 s |
-| End-to-end | Playwright driving Edge/Chrome | `scripts/e2e.mjs` | ~2 min |
+| End-to-end | Playwright driving Edge/Chrome | `scripts/e2e.mjs` | ~1 min |
 
 ---
 
@@ -32,7 +32,7 @@ Design:
 - Tables are dropped and recreated before every test; the in-process rate limiter is reset too.
 - `tests/helpers.py` holds payload builders. Keep helpers out of `conftest.py`: importing `conftest` from a test module creates a second copy and breaks the dependency override.
 
-Coverage (34 tests):
+Coverage (one file per area):
 
 | File | What it proves |
 | --- | --- |
@@ -42,6 +42,11 @@ Coverage (34 tests):
 | `test_review.py` | weekly review stats, practice suggestion rule, 3/7/30 recall schedule, stage progression, duplicate review conflict, rejection without takeaway, invalid stage |
 | `test_settings_and_integrations.py` | preferences validation (timezone, target 1..7, GitHub username), JSON and CSV export with formula-injection neutralisation, account deletion confirmation, GitHub suggestion grouping and dedupe with a mocked HTTP client, GitHub error translation |
 | `test_goals_and_analytics.py` | goal progress derived from activities, analytics endpoint shapes |
+| `test_schedules_and_periods.py` | pure date logic: recall ladder, analytics ranges, streaks |
+| `test_v12_features.py` | token renewal, undo, goal scope and pace, vocabulary |
+| `test_regressions.py` | one test per bug fixed in 1.2 |
+| `test_migrations.py` | migrations match the models, up and down |
+| `test_cli.py` | demo data, password reset, backup |
 
 Add a test whenever you add an endpoint or a rule in `ReviewService`.
 
@@ -53,40 +58,29 @@ Add a test whenever you add an endpoint or a rule in `ReviewService`.
 npm run test
 ```
 
+The script starts Vitest through `scripts/vitest.mjs`: on Windows, a folder path with a lowercase drive letter otherwise makes every file fail.
+
 Vitest runs in a Node environment (configured in `vite.config.js`). Pure helpers live in `src/shared/lib/` and are the natural home for unit tests: formatting, date maths, percent change. Component rendering is covered by the end-to-end layer rather than a DOM simulator.
 
 ---
 
 # 3. End-to-end tests
 
-The script boots nothing itself; it drives whatever is running.
-
 ```powershell
-# terminal 1 — backend on a throwaway database
-cd backend
-$env:DATABASE_URL = "sqlite:///./e2e.db"
-$env:CORS_ORIGINS = "http://127.0.0.1:4173,http://localhost:4173"
-$env:AUTH_RATE_LIMIT_ATTEMPTS = "200"
-alembic upgrade head
-uvicorn app.main:app --port 8000
-
-# terminal 2 — production build served by Vite preview
-npm run build
-npx vite preview --port 4173 --strictPort --host 127.0.0.1
-
-# terminal 3
 npm run test:e2e
+npm run test:e2e -- --shots shots     # keep full-page screenshots
+npm run test:e2e -- --api http://127.0.0.1:8000/api/v1 --web http://127.0.0.1:4173
 ```
 
-What it does:
+Without `--api` and `--web` the script builds the app, starts it on free ports with an empty database in a temporary folder, and removes everything afterwards. It drives Microsoft Edge, or Chrome when Edge is missing; no browser is downloaded.
 
-1. Seeds a fresh user and realistic sessions through the API (study and coding, takeaways, coding details, a goal), then asserts dashboard, weekly review, CSV export and security headers.
-2. Launches Microsoft Edge headless (falls back to Chrome). No browser download is required.
-3. For each viewport — phone 390×844, tablet 820×1180, desktop 1440×900 — it walks the real UI: landing, login, dashboard, quick log, timer start/stop/save, recall prompt answer, analytics charts, goals, settings (change target, export CSV download), back to dashboard, logout.
-4. Checks for horizontal overflow on landing and dashboard and fails on any console or page error.
-5. Writes full-page screenshots to `e2e-screenshots/` (or `--shots <dir>`).
+Phone (390×844), tablet (820×1180) and desktop (1440×900) run side by side, each with its own account. Each one covers:
 
-Flags: `--api`, `--web`, `--shots`.
+1. Landing, a wrong password, signing in, and returning to the page that asked for it.
+2. Quick log, delete with Undo, and a timer that survives another page and two reloads.
+3. Filters in the address, answering a recall check, analytics ranges, table view and heatmap.
+4. Creating and deleting a goal, changing the weekly target, the CSV export, signing out.
+5. On every page: nothing sticks out sideways, and the console holds no errors.
 
 ---
 
@@ -98,7 +92,7 @@ npm run lint          # oxlint
 cd backend; ruff check app tests alembic; ruff format --check app tests alembic
 ```
 
-`npm run check` chains typecheck, lint, unit tests and build.
+`npm run check` runs all of these plus the unit tests, pytest and the build in parallel.
 
 ---
 

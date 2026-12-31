@@ -1,137 +1,106 @@
+import { zodResolver } from '@hookform/resolvers/zod'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import { z } from 'zod'
 
 import { getErrorMessage } from '../../../core/api/unwrap'
-import { Logo } from '../../../shared/components/Logo'
+import { PasswordInput } from '../../../shared/components/PasswordInput'
+import { browserTimezone } from '../../../shared/lib/timezone'
+import { AuthCard } from '../components/AuthCard'
 import { useAuth } from '../context/useAuth'
-import type { RegisterInput } from '../types/auth'
+import { newPasswordSchema } from '../lib/passwordPolicy'
 
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'Name must contain at least 2 characters.').max(100),
   email: z.email('Enter a valid email address.'),
-  password: z
-    .string()
-    .min(8, 'Password must contain at least 8 characters.')
-    .max(72, 'Password must contain 72 characters or fewer.')
-    .refine(
-      (value) => !/^\d+$/.test(value) && !/^[A-Za-z]+$/.test(value),
-      'Mix letters with numbers or symbols.',
-    ),
+  password: newPasswordSchema,
 })
 
-function browserTimezone(): string | undefined {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
-  } catch {
-    return undefined
-  }
-}
+type RegisterForm = z.infer<typeof registerSchema>
 
 export function RegisterPage() {
   const { isAuthenticated, login, register: registerUser } = useAuth()
-  const navigate = useNavigate()
   const [formError, setFormError] = useState<string | null>(null)
   const {
     formState: { errors, isSubmitting },
     handleSubmit,
     register,
-    setError,
-  } = useForm<RegisterInput>()
+  } = useForm<RegisterForm>({ resolver: zodResolver(registerSchema) })
 
   if (isAuthenticated) {
     return <Navigate to="/dashboard" replace />
   }
 
-  async function onSubmit(values: RegisterInput) {
+  async function onSubmit(values: RegisterForm) {
     setFormError(null)
-    const result = registerSchema.safeParse(values)
-
-    if (!result.success) {
-      result.error.issues.forEach((issue) => {
-        const field = issue.path[0]
-        if (field === 'name' || field === 'email' || field === 'password') {
-          setError(field, { message: issue.message })
-        }
-      })
-      return
-    }
-
     try {
-      await registerUser({ ...result.data, timezone: browserTimezone() })
+      await registerUser({ ...values, timezone: browserTimezone() })
       // Sign the new user straight in; a second form would be friction for nothing.
-      await login({ email: result.data.email, password: result.data.password })
-      navigate('/dashboard', { replace: true })
+      await login({ email: values.email, password: values.password })
     } catch (error) {
-      setFormError(
-        getErrorMessage(error, 'Unable to create this account. Please use a different email.'),
-      )
+      setFormError(getErrorMessage(error, 'Unable to create this account.'))
     }
   }
 
   return (
-    <main className="auth-shell">
-      <section className="auth-card rise" aria-labelledby="register-heading">
-        <Link to="/" aria-label="Back to the Prodify home page">
-          <Logo />
-        </Link>
-        <h1 id="register-heading">Create your account</h1>
-        <p className="auth-muted">
-          Free, private, and yours to export any time. Start with one logged session.
-        </p>
-
-        <form className="auth-form" onSubmit={handleSubmit(onSubmit)} noValidate>
-          <label>
-            Name
-            <input
-              type="text"
-              autoComplete="name"
-              placeholder="Ada Lovelace"
-              {...register('name')}
-            />
-            {errors.name?.message ? <span>{errors.name.message}</span> : null}
-          </label>
-
-          <label>
-            Email
-            <input
-              type="email"
-              autoComplete="email"
-              inputMode="email"
-              placeholder="you@example.com"
-              {...register('email')}
-            />
-            {errors.email?.message ? <span>{errors.email.message}</span> : null}
-          </label>
-
-          <label>
-            Password
-            <input
-              type="password"
-              autoComplete="new-password"
-              placeholder="At least 8 characters"
-              {...register('password')}
-            />
-            {errors.password?.message ? <span>{errors.password.message}</span> : null}
-          </label>
-
-          {formError ? (
-            <p className="auth-error" role="alert">
-              {formError}
-            </p>
-          ) : null}
-
-          <button type="submit" className="btn-primary btn-block" disabled={isSubmitting}>
-            {isSubmitting ? 'Creating account...' : 'Create account'}
-          </button>
-        </form>
-
-        <div className="auth-footer">
+    <AuthCard
+      title="Create your account"
+      description="Free, private, and yours to export any time. Start with one logged session."
+      footer={
+        <>
           <span>Already have an account?</span>
           <Link to="/login">Sign in</Link>
-        </div>
-      </section>
-    </main>
+        </>
+      }
+    >
+      <form className="form" onSubmit={handleSubmit(onSubmit)} noValidate>
+        <label>
+          Name
+          <input
+            type="text"
+            autoComplete="name"
+            placeholder="Ada Lovelace"
+            aria-invalid={Boolean(errors.name)}
+            {...register('name')}
+          />
+          {errors.name ? <span className="inline-error">{errors.name.message}</span> : null}
+        </label>
+
+        <label>
+          Email
+          <input
+            type="email"
+            autoComplete="email"
+            inputMode="email"
+            placeholder="you@example.com"
+            aria-invalid={Boolean(errors.email)}
+            {...register('email')}
+          />
+          {errors.email ? <span className="inline-error">{errors.email.message}</span> : null}
+        </label>
+
+        <label>
+          Password
+          <PasswordInput
+            autoComplete="new-password"
+            placeholder="8+ characters, letters and numbers"
+            aria-invalid={Boolean(errors.password)}
+            {...register('password')}
+          />
+          {errors.password ? <span className="inline-error">{errors.password.message}</span> : null}
+        </label>
+
+        {formError ? (
+          <p className="form-error" role="alert">
+            {formError}
+          </p>
+        ) : null}
+
+        <button type="submit" className="btn-primary btn-block" disabled={isSubmitting}>
+          {isSubmitting ? 'Creating account…' : 'Create account'}
+        </button>
+      </form>
+    </AuthCard>
   )
 }

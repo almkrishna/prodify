@@ -1,384 +1,301 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Edit2, Lightbulb, Plus, Search, Trash2 } from 'lucide-react'
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
+import { Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { getErrorMessage } from '../../../core/api/unwrap'
 import { activityDependentKeys, queryKeys } from '../../../core/constants/queryKeys'
+import { Banner } from '../../../shared/components/Banner'
 import { EmptyState } from '../../../shared/components/EmptyState'
 import { PageHeader } from '../../../shared/components/PageHeader'
-import { formatDuration, formatTime, relativeDay } from '../../../shared/lib/format'
+import { QueryError } from '../../../shared/components/QueryError'
+import { SectionHeading } from '../../../shared/components/SectionHeading'
+import { useToast } from '../../../shared/components/toastContext'
+import { useInvalidate } from '../../../shared/hooks/useInvalidate'
+import { pluralize } from '../../../shared/lib/format'
 import { useAuth } from '../../auth/context/useAuth'
-import { ActivityForm } from '../components/ActivityForm'
-import { CodingDetailsCard } from '../components/CodingDetailsCard'
+import { useTimer } from '../../timer/useTimer'
+import { ActivityFilterBar } from '../components/ActivityFilterBar'
+import { ActivityForm, type ActivityFormResult } from '../components/ActivityForm'
 import { GitHubSuggestions } from '../components/GitHubSuggestions'
 import { QuickLogForm } from '../components/QuickLogForm'
 import { SessionTimer } from '../components/SessionTimer'
+import { Timeline } from '../components/Timeline'
+import { useActivityFilters } from '../hooks/useActivityFilters'
 import { activityService } from '../services/activityService'
-import type {
-  Activity,
-  ActivityDraft,
-  ActivityFilters,
-  ActivityPayload,
-  ActivityType,
-  CodingDetailsPayload,
-} from '../types/activity'
+import type { Activity, ActivityDraft, ActivityPayload } from '../types/activity'
 
-type FormMode =
-  { type: 'create'; draft: ActivityDraft | null } | { type: 'edit'; activity: Activity } | null
+type OpenForm =
+  | { type: 'create'; key: string; draft: ActivityDraft | null }
+  | { type: 'edit'; key: string; activity: Activity }
 
-const PAGE_SIZE = 20
+type SaveInput = ActivityFormResult & { form: OpenForm; isFromTimer: boolean }
+
+/** Saves the session, then its coding details. Reports instead of failing halfway. */
+async function saveActivity({ form, payload, coding }: SaveInput) {
+  const existing = form.type === 'edit' ? form.activity : null
+  const saved = existing
+    ? await activityService.update(existing.id, payload)
+    : await activityService.create(payload)
+
+  let detailsError: unknown = null
+  if (coding) {
+    try {
+      await (saved.coding_details
+        ? activityService.updateCodingDetails(saved.id, coding)
+        : activityService.createCodingDetails(saved.id, coding))
+    } catch (error) {
+      detailsError = error // the session exists now; saving again would duplicate it
+    }
+  }
+  return { detailsError }
+}
 
 export function ActivitiesPage() {
   const { user } = useAuth()
-  const queryClient = useQueryClient()
-  const [filters, setFilters] = useState<ActivityFilters>({ limit: PAGE_SIZE, page: 1 })
-  const [formMode, setFormMode] = useState<FormMode>(null)
-  const [formError, setFormError] = useState<string | null>(null)
-  const [quickError, setQuickError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const showToast = useToast()
+  const invalidate = useInvalidate(activityDependentKeys)
+  const { filters, hasFilters, update: updateFilters, clear: clearFilters } = useActivityFilters()
+  const { draft: timedSession, update: updateTimer } = useTimer()
+  const [openForm, setOpenForm] = useState<OpenForm | null>(null)
   const formRef = useRef<HTMLElement | null>(null)
 
-  const activitiesQuery = useQuery({
-    queryKey: [...queryKeys.activities, filters],
-    queryFn: () => activityService.list(filters),
-  })
+  // A stopped timer opens the form by itself, unless another form is still being filled in.
+  const form: OpenForm | null =
+    openForm ??
+    (timedSession
+      ? {
+          type: 'create',
+          key: `timer-${timedSession.activity_date}-${timedSession.end_time}`,
+          draft: timedSession,
+        }
+      : null)
+  const isFromTimer = form !== null && openForm === null
 
+  const activitiesQuery = useQuery({
+    queryKey: [...queryKeys.activities, 'list', filters],
+    queryFn: () => activityService.list(filters),
+    placeholderData: keepPreviousData,
+  })
   const defaultsQuery = useQuery({
     queryKey: queryKeys.activityDefaults,
     queryFn: activityService.getDefaults,
     staleTime: 5 * 60_000,
   })
 
-  async function invalidateAll() {
-    await Promise.all(
-      activityDependentKeys.map((key) => queryClient.invalidateQueries({ queryKey: key })),
-    )
-  }
-
   const saveMutation = useMutation({
-    mutationFn: async ({
-      payload,
-      coding,
-    }: {
-      payload: ActivityPayload
-      coding?: ActivityDraft['coding']
-    }) => {
-      if (formMode?.type === 'edit') {
-        return activityService.update(formMode.activity.id, payload)
+    mutationFn: saveActivity,
+    onSuccess: async ({ detailsError }, input) => {
+      if (input.isFromTimer) updateTimer({ draft: null })
+      else setOpenForm(null)
+      if (detailsError) {
+        showToast(
+          `Session saved, but its coding details were not: ${getErrorMessage(detailsError)}`,
+          { tone: 'danger' },
+        )
+      } else {
+        showToast(input.form.type === 'edit' ? 'Session updated.' : 'Session saved.')
       }
-      const created = await activityService.create(payload)
-      if (coding && created.activity_type === 'Coding') {
-        await activityService.createCodingDetails(created.id, {
-          problems_solved: 0,
-          ...coding,
-        })
-      }
-      return created
-    },
-    onSuccess: async () => {
-      setFormMode(null)
-      setFormError(null)
-      setNotice('Session saved.')
-      await invalidateAll()
-    },
-    onError: (error) => {
-      setFormError(getErrorMessage(error, 'Unable to save this activity.'))
+      await invalidate()
     },
   })
 
   const quickLogMutation = useMutation({
     mutationFn: (payload: ActivityPayload) => activityService.create(payload),
     onSuccess: async () => {
-      setQuickError(null)
-      setNotice('Logged. Nice work.')
-      await invalidateAll()
+      showToast('Logged. Nice work.')
+      await invalidate()
     },
-    onError: (error) => setQuickError(getErrorMessage(error, 'Unable to log this session.')),
+  })
+
+  const restoreMutation = useMutation({
+    mutationFn: (activityId: number) => activityService.restore(activityId),
+    onSuccess: invalidate,
+    onError: (error) => showToast(getErrorMessage(error), { tone: 'danger' }),
   })
 
   const deleteMutation = useMutation({
-    mutationFn: (activityId: number) => activityService.remove(activityId),
-    onSuccess: invalidateAll,
+    mutationFn: (activity: Activity) => activityService.remove(activity.id),
+    onSuccess: async (_, activity) => {
+      setOpenForm((current) =>
+        current?.type === 'edit' && current.activity.id === activity.id ? null : current,
+      )
+      showToast(`Deleted "${activity.activity_name}".`, {
+        action: { label: 'Undo', onClick: () => restoreMutation.mutate(activity.id) },
+      })
+      await invalidate()
+    },
+    onError: (error) => showToast(getErrorMessage(error), { tone: 'danger' }),
   })
 
-  const saveCodingDetailsMutation = useMutation({
-    mutationFn: ({ activity, payload }: { activity: Activity; payload: CodingDetailsPayload }) =>
-      activity.coding_details
-        ? activityService.updateCodingDetails(activity.id, payload)
-        : activityService.createCodingDetails(activity.id, payload),
-    onSuccess: invalidateAll,
-  })
-
-  const deleteCodingDetailsMutation = useMutation({
-    mutationFn: (activityId: number) => activityService.removeCodingDetails(activityId),
-    onSuccess: invalidateAll,
-  })
-
+  const formKey = form?.key
   useEffect(() => {
-    if (!notice) return
-    const id = window.setTimeout(() => setNotice(null), 3500)
-    return () => window.clearTimeout(id)
-  }, [notice])
+    if (formKey) formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [formKey])
 
-  useEffect(() => {
-    if (formMode && formRef.current) {
-      formRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }
-  }, [formMode])
-
-  const activities = activitiesQuery.data?.items ?? []
+  // Deleting the last session of the last page would otherwise leave an empty page.
   const totalPages = activitiesQuery.data?.total_pages ?? 0
   const page = filters.page ?? 1
+  const isPastTheEnd = totalPages > 0 && page > totalPages && !activitiesQuery.isPlaceholderData
+  useEffect(() => {
+    if (isPastTheEnd) updateFilters({ page: totalPages })
+  })
 
-  function updateFilter(nextFilters: Partial<ActivityFilters>) {
-    setFilters((current) => ({ ...current, ...nextFilters, page: 1 }))
+  function open(next: OpenForm) {
+    saveMutation.reset()
+    setOpenForm(next)
   }
 
   function openDraft(draft: ActivityDraft | null) {
-    setFormError(null)
-    setFormMode({ type: 'create', draft })
+    open({ type: 'create', key: `draft-${Date.now()}`, draft })
   }
+
+  function cancelForm() {
+    saveMutation.reset()
+    if (!isFromTimer) {
+      setOpenForm(null)
+      return
+    }
+    updateTimer({ draft: null })
+    showToast('Timed session discarded.', {
+      action: { label: 'Undo', onClick: () => updateTimer({ draft: timedSession }) },
+    })
+  }
+
+  const activities = activitiesQuery.data?.items ?? []
+  const total = activitiesQuery.data?.total ?? 0
 
   return (
     <>
       <PageHeader
+        documentTitle="Activities"
         eyebrow="Track"
-        title="Today's workspace"
-        subtitle="Log what you actually did. Everything else in Prodify is generated from these records."
+        title="Log your work"
+        subtitle="Everything else in Prodify is worked out from these sessions."
         actions={
           <button type="button" className="btn-secondary" onClick={() => openDraft(null)}>
-            <Plus size={16} />
+            <Plus size={16} aria-hidden="true" />
             Log manually
           </button>
         }
       />
 
-      {notice ? (
-        <div className="banner" role="status">
-          <strong>{notice}</strong>
-        </div>
+      <SessionTimer defaults={defaultsQuery.data ?? []} />
+
+      {timedSession && openForm ? (
+        <Banner
+          title="Your timed session is waiting"
+          description="It opens as soon as you save or close this form."
+        />
       ) : null}
 
-      <SessionTimer defaults={defaultsQuery.data ?? []} onFinish={(draft) => openDraft(draft)} />
-
-      {formMode ? (
-        <section className="panel" aria-label="Activity form" ref={formRef}>
-          <div className="section-heading">
-            <div>
-              <h2>{formMode.type === 'edit' ? 'Edit activity' : 'Save session'}</h2>
-              <p>Duration is calculated from start and end time.</p>
-            </div>
-          </div>
-          <ActivityForm
-            key={formMode.type === 'edit' ? `edit-${formMode.activity.id}` : 'create'}
-            activity={formMode.type === 'edit' ? formMode.activity : null}
-            draft={formMode.type === 'create' ? formMode.draft : null}
-            error={formError}
-            isSubmitting={saveMutation.isPending}
-            onCancel={() => {
-              setFormMode(null)
-              setFormError(null)
-            }}
-            onSubmit={async (payload) => {
-              await saveMutation.mutateAsync({
-                payload,
-                coding: formMode.type === 'create' ? formMode.draft?.coding : undefined,
-              })
-            }}
-          />
-        </section>
-      ) : (
-        <section className="panel">
+      <section
+        className="panel"
+        aria-label={form ? 'Session form' : undefined}
+        ref={formRef}
+        style={{ scrollMarginTop: 84 }}
+      >
+        {form ? (
+          <>
+            <SectionHeading
+              title={form.type === 'edit' ? 'Edit session' : 'Save session'}
+              description={
+                isFromTimer
+                  ? 'Check the times, add what you learned, and save.'
+                  : 'The duration follows from the start and end time.'
+              }
+            />
+            <ActivityForm
+              key={form.key}
+              activity={form.type === 'edit' ? form.activity : null}
+              draft={form.type === 'create' ? form.draft : null}
+              error={
+                saveMutation.isError
+                  ? getErrorMessage(saveMutation.error, 'Unable to save this session.')
+                  : null
+              }
+              isSubmitting={saveMutation.isPending}
+              onCancel={cancelForm}
+              onSubmit={(result) => saveMutation.mutate({ ...result, form, isFromTimer })}
+            />
+          </>
+        ) : (
           <QuickLogForm
             defaults={defaultsQuery.data ?? []}
             isSubmitting={quickLogMutation.isPending}
-            error={quickError}
-            onSubmit={(payload) => quickLogMutation.mutateAsync(payload).then(() => undefined)}
+            error={
+              quickLogMutation.isError
+                ? getErrorMessage(quickLogMutation.error, 'Unable to log this session.')
+                : null
+            }
+            onSubmit={(payload) =>
+              quickLogMutation.mutateAsync(payload).then(
+                () => true,
+                () => false,
+              )
+            }
             onOpenFullForm={() => openDraft(null)}
           />
-        </section>
-      )}
+        )}
+      </section>
 
       <GitHubSuggestions githubUsername={user?.github_username ?? null} onLog={openDraft} />
 
-      <section className="activity-toolbar" aria-label="Activity filters">
-        <label>
-          Type
-          <select
-            value={filters.type ?? ''}
-            onChange={(event) => updateFilter({ type: event.target.value as ActivityType | '' })}
-          >
-            <option value="">All</option>
-            <option value="Study">Study</option>
-            <option value="Coding">Coding</option>
-          </select>
-        </label>
-
-        <label>
-          Date
-          <input
-            type="date"
-            value={filters.date ?? ''}
-            onChange={(event) => updateFilter({ date: event.target.value })}
-          />
-        </label>
-
-        <label>
-          Subject
-          <input
-            type="text"
-            value={filters.subject ?? ''}
-            placeholder="SQL"
-            maxLength={100}
-            onChange={(event) => updateFilter({ subject: event.target.value })}
-          />
-        </label>
-
-        <label className="search-field">
-          Search
-          <Search size={16} aria-hidden="true" />
-          <input
-            type="search"
-            value={filters.search ?? ''}
-            placeholder="Name, topic, notes"
-            maxLength={100}
-            onChange={(event) => updateFilter({ search: event.target.value })}
-          />
-        </label>
-      </section>
-
       <section className="panel">
-        <div className="section-heading">
-          <div>
-            <h2>Timeline</h2>
-            <p>
-              {activitiesQuery.data
-                ? `${activitiesQuery.data.total} ${activitiesQuery.data.total === 1 ? 'session' : 'sessions'}`
-                : 'Loading sessions'}
-            </p>
-          </div>
-        </div>
+        <SectionHeading
+          title="Timeline"
+          description={
+            activitiesQuery.data
+              ? `${pluralize(total, 'session')}${hasFilters ? ' match your filters' : ''}`
+              : 'Loading sessions'
+          }
+        />
 
-        {activitiesQuery.isLoading ? <div className="skeleton" style={{ height: 120 }} /> : null}
+        <ActivityFilterBar
+          filters={filters}
+          hasFilters={hasFilters}
+          onChange={updateFilters}
+          onClear={clearFilters}
+        />
+
+        {activitiesQuery.isLoading ? <div className="skeleton" style={{ height: 240 }} /> : null}
 
         {activitiesQuery.isError ? (
-          <EmptyState description={getErrorMessage(activitiesQuery.error)} />
-        ) : null}
-
-        {!activitiesQuery.isLoading && !activitiesQuery.isError && activities.length === 0 ? (
-          <EmptyState
-            title="No sessions yet"
-            description="Start the timer above or use quick log. Your timeline builds from here."
+          <QueryError
+            title="Unable to load your sessions"
+            error={activitiesQuery.error}
+            onRetry={activitiesQuery.refetch}
           />
         ) : null}
 
-        <div className="timeline">
-          {activities.map((activity) => (
-            <article
-              className={`timeline-item ${activity.activity_type.toLowerCase()}`}
-              key={activity.id}
-            >
-              <div className="timeline-time">
-                <strong>{formatTime(activity.start_time)}</strong>
-                <span>{formatDuration(activity.duration_minutes)}</span>
-                <span>{relativeDay(activity.activity_date)}</span>
-              </div>
+        {activitiesQuery.isSuccess && total === 0 ? (
+          hasFilters ? (
+            <EmptyState
+              title="No sessions match"
+              description="Try a shorter search or fewer filters."
+              action={
+                <button type="button" className="btn-secondary" onClick={clearFilters}>
+                  Clear filters
+                </button>
+              }
+            />
+          ) : (
+            <EmptyState
+              title="No sessions yet"
+              description="Start the timer above or use quick log. Your timeline builds from here."
+            />
+          )
+        ) : null}
 
-              <div className="timeline-content">
-                <div className="timeline-title-row">
-                  <div>
-                    <span className={`activity-pill ${activity.activity_type.toLowerCase()}`}>
-                      {activity.activity_type}
-                      {activity.source !== 'manual' ? ` · ${activity.source}` : ''}
-                    </span>
-                    <h3>{activity.activity_name}</h3>
-                  </div>
-                  <div className="timeline-actions">
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label={`Edit ${activity.activity_name}`}
-                      onClick={() => {
-                        setFormError(null)
-                        setFormMode({ type: 'edit', activity })
-                      }}
-                    >
-                      <Edit2 size={16} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-button danger"
-                      aria-label={`Delete ${activity.activity_name}`}
-                      disabled={deleteMutation.isPending}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            `Delete "${activity.activity_name}"? This cannot be undone.`,
-                          )
-                        ) {
-                          deleteMutation.mutate(activity.id)
-                        }
-                      }}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
-                </div>
-
-                <dl className="activity-meta">
-                  <div>
-                    <dt>Date</dt>
-                    <dd>{activity.activity_date}</dd>
-                  </div>
-                  {activity.subject ? (
-                    <div>
-                      <dt>Subject</dt>
-                      <dd>{activity.subject}</dd>
-                    </div>
-                  ) : null}
-                  {activity.topic ? (
-                    <div>
-                      <dt>Topic</dt>
-                      <dd>{activity.topic}</dd>
-                    </div>
-                  ) : null}
-                  {activity.focus_rating ? (
-                    <div>
-                      <dt>Focus</dt>
-                      <dd>{activity.focus_rating}/5</dd>
-                    </div>
-                  ) : null}
-                  {activity.difficulty ? (
-                    <div>
-                      <dt>Difficulty</dt>
-                      <dd>{activity.difficulty}/5</dd>
-                    </div>
-                  ) : null}
-                </dl>
-
-                {activity.takeaway ? (
-                  <p className="takeaway">
-                    <Lightbulb size={16} aria-hidden="true" />
-                    {activity.takeaway}
-                  </p>
-                ) : null}
-
-                {activity.notes ? <p className="activity-notes">{activity.notes}</p> : null}
-
-                {activity.activity_type === 'Coding' ? (
-                  <CodingDetailsCard
-                    activity={activity}
-                    isDeleting={deleteCodingDetailsMutation.isPending}
-                    isSaving={saveCodingDetailsMutation.isPending}
-                    onDelete={() => deleteCodingDetailsMutation.mutate(activity.id)}
-                    onSave={async (payload) => {
-                      await saveCodingDetailsMutation.mutateAsync({ activity, payload })
-                    }}
-                  />
-                ) : null}
-              </div>
-            </article>
-          ))}
+        <div
+          className={`timeline ${activitiesQuery.isPlaceholderData ? 'is-stale' : ''}`.trim()}
+          aria-busy={activitiesQuery.isPlaceholderData}
+        >
+          <Timeline
+            activities={activities}
+            isDeleting={deleteMutation.isPending}
+            onEdit={(activity) => open({ type: 'edit', key: `edit-${activity.id}`, activity })}
+            onDelete={(activity) => deleteMutation.mutate(activity)}
+          />
         </div>
 
         {totalPages > 1 ? (
@@ -391,7 +308,7 @@ export function ActivitiesPage() {
                 type="button"
                 className="btn-secondary btn-sm"
                 disabled={page <= 1}
-                onClick={() => setFilters((current) => ({ ...current, page: page - 1 }))}
+                onClick={() => updateFilters({ page: page - 1 })}
               >
                 Previous
               </button>
@@ -399,7 +316,7 @@ export function ActivitiesPage() {
                 type="button"
                 className="btn-secondary btn-sm"
                 disabled={page >= totalPages}
-                onClick={() => setFilters((current) => ({ ...current, page: page + 1 }))}
+                onClick={() => updateFilters({ page: page + 1 })}
               >
                 Next
               </button>

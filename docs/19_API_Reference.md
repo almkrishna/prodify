@@ -62,40 +62,49 @@ Fields: `language`, `platform`, `project_name`, `problem_name`, `problems_solved
 | --- | --- | --- |
 | GET | `/dashboard` | yes |
 
-Returns `today` (`study_hours, coding_hours, total_learning_hours, problems_solved, sessions`), `streak` (`current, longest`), `consistency` (`week_start, week_end, target_days, days_active, days_remaining, status, weeks_streak, active_weekdays`), `goal_progress` (`completed, active_goals` or null), `recent_activities` (5), `mini_chart` (always 7 points, zeros filled), `due_reviews`, `has_activity_data`. "Today" is in the user's time zone.
+Returns `local_date`, `today` (`study_hours, coding_hours, total_learning_hours, problems_solved, sessions`), `streak` (`current, longest`), `consistency` (`week_start, week_end, target_days, days_active, days_remaining, status, weeks_streak, active_weekdays`), `goal_progress` (`completed, active_goals` or null), `recent_activities` (5), `mini_chart` (always 7 points, zeros filled), `due_reviews`, `has_activity_data`. "Today" is in the user's time zone.
+
+# Added in 1.2
+
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| POST | `/auth/refresh` | yes | same shape as login; stops `SESSION_MAX_DAYS` (30) after signing in |
+| POST | `/activities/{id}/restore` | yes | undo a delete; 404 when not deleted, 409 when the import was logged again |
+| GET | `/activities/vocabulary` | yes | `subjects`, `languages`, `platforms` used before |
+| GET | `/health/ready` | no | checks the database; `/health` (outside the API prefix) only the process |
 
 # Goals
 
 | Method | Path | Auth | Notes |
 | --- | --- | --- | --- |
-| POST | `/goals` | yes | `title`, `description`, `goal_type` (`Hours`\|`Problems`\|`Sessions`), `target_value`, `deadline`, `status` |
+| POST | `/goals` | yes | `title`, `description`, `goal_type` (`Hours`\|`Problems`\|`Sessions`), `target_value`, `subject`, `start_date`, `deadline`, `status`; 422 when `start_date` is after `deadline` |
 | GET | `/goals` | yes | `status` filter; returns items plus counts |
 | PUT | `/goals/{id}` | yes | partial |
 | DELETE | `/goals/{id}` | yes | 204 |
 
-Progress fields on every goal are computed from activities on read.
+Progress fields on every goal are computed from activities on read: `progress_value`, `completion_percentage`, `remaining_value`, `is_overdue`, `days_left`, `required_per_week`, `current_per_week`. `subject` null counts every subject, `start_date` null counts all history.
 
 # Analytics
 
-All take `range` = `7d` \| `30d` \| `90d` \| `year` \| `all`.
+All take `range` = `7d` \| `30d` \| `90d` \| `12m` \| `year` \| `all`; anything else is a 422.
 
 | Method | Path | Returns |
 | --- | --- | --- |
 | GET | `/analytics/study` | daily study hours |
 | GET | `/analytics/coding` | daily coding hours and problems |
-| GET | `/analytics/comparison` | study vs coding per day |
+| GET | `/analytics/comparison` | `granularity` (`day`, `week`, `month`), `start_date`, `end_date` and one item per bucket, quiet ones included |
 | GET | `/analytics/subjects` | minutes and percentage per subject |
 | GET | `/analytics/languages` | minutes, problems and percentage per language |
-| GET | `/analytics/heatmap` | one point per day in range with `level` 0–4 |
-| GET | `/analytics/insights` | rule-based insights plus summary |
+| GET | `/analytics/heatmap` | one point per day (default `12m`) with `level` 0–4: from 1, 30, 60 and 120 minutes |
+| GET | `/analytics/insights` | rule-based insights plus a summary with `change_percentage` against the period before |
 
 # Review (Improve)
 
 | Method | Path | Auth | Notes |
 | --- | --- | --- | --- |
-| GET | `/review/weekly` | yes | current vs previous week stats, suggestions, takeaways (see spec 15) |
-| GET | `/review/prompts` | yes | due recall checks: `items` (≤8), `total_due` |
-| POST | `/review/prompts` | yes | `activity_id`, `stage_days` (3\|7\|30), `recall_rating` (1–3); 201, 409 duplicate, 404 no takeaway |
+| GET | `/review/weekly` | yes | `current`, `previous`, `previous_to_date`, suggestions, takeaways (see spec 15) |
+| GET | `/review/prompts` | yes | due recall checks: `items` (≤8), `total_due`, `next_due_date` |
+| POST | `/review/prompts` | yes | `activity_id`, `stage_days` (3\|7\|30), `recall_rating` (1–3); 201, 409 when that check is not due, 404 no takeaway |
 
 # Integrations
 

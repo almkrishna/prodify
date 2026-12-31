@@ -1,8 +1,10 @@
+import { Check } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
+import { pluralize } from '../../../shared/lib/format'
 import type { ConsistencySummary } from '../types/dashboard'
 
-const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 const STATUS_COPY: Record<
   ConsistencySummary['status'],
@@ -16,16 +18,14 @@ const STATUS_COPY: Record<
   },
   on_track: {
     title: 'On track',
-    description: (c) => {
-      const needed = c.target_days - c.days_active
-      return `${needed} more ${needed === 1 ? 'day' : 'days'} with ${c.days_remaining} left. A 20-minute session counts.`
-    },
+    description: (c) =>
+      `${pluralize(c.target_days - c.days_active, 'more day', 'more days')} with ${c.days_remaining} left. A 20-minute session counts.`,
     color: 'var(--accent)',
   },
   at_risk: {
     title: 'Every remaining day counts',
     description: (c) =>
-      `${c.target_days - c.days_active} more needed and ${c.days_remaining} ${c.days_remaining === 1 ? 'day' : 'days'} left. Keep sessions short so they happen.`,
+      `${c.target_days - c.days_active} more needed and ${pluralize(c.days_remaining, 'day')} left. Keep sessions short so they happen.`,
     color: 'var(--warning)',
   },
   missed: {
@@ -36,13 +36,23 @@ const STATUS_COPY: Record<
   },
 }
 
-export function ConsistencyCard({ consistency }: { consistency: ConsistencySummary }) {
+function daysBetween(from: string, to: string) {
+  return Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000)
+}
+
+export function ConsistencyCard({
+  consistency,
+  today,
+}: {
+  consistency: ConsistencySummary
+  today: string
+}) {
   const copy = STATUS_COPY[consistency.status]
   const percent = Math.min(
     100,
     Math.round((consistency.days_active / consistency.target_days) * 100),
   )
-  const todayIndex = (new Date().getDay() + 6) % 7
+  const todayIndex = daysBetween(consistency.week_start, today)
 
   return (
     <section className="consistency-card" aria-label="Weekly consistency">
@@ -53,13 +63,13 @@ export function ConsistencyCard({ consistency }: { consistency: ConsistencySumma
           <p>{copy.description(consistency)}</p>
         </div>
         <Link className="btn-ghost btn-sm" to="/settings#consistency">
-          Target: {consistency.target_days} days
+          Target: {pluralize(consistency.target_days, 'day')} a week
         </Link>
       </div>
 
       <div className="consistency-body">
         <div
-          className="ring"
+          className="progress-ring"
           style={{
             ['--ring-value' as string]: `${percent}%`,
             ['--ring-color' as string]: copy.color,
@@ -80,10 +90,10 @@ export function ConsistencyCard({ consistency }: { consistency: ConsistencySumma
             const future = index > todayIndex
             return (
               <div
-                key={`${label}-${index}`}
+                key={label}
                 className={`week-dot ${active ? 'active' : ''} ${isToday ? 'today' : ''} ${future ? 'future' : ''}`.trim()}
               >
-                <i />
+                <i>{active ? <Check size={18} strokeWidth={3} /> : null}</i>
                 <span>{label}</span>
               </div>
             )
@@ -92,11 +102,13 @@ export function ConsistencyCard({ consistency }: { consistency: ConsistencySumma
       </div>
 
       <div className="consistency-foot">
+        {consistency.weeks_streak > 0 ? (
+          <span>
+            <strong>{pluralize(consistency.weeks_streak, 'week')}</strong> on target in a row
+          </span>
+        ) : null}
         <span>
-          Weeks on target: <strong>{consistency.weeks_streak}</strong>
-        </span>
-        <span>
-          Days left: <strong>{consistency.days_remaining}</strong>
+          <strong>{pluralize(consistency.days_remaining, 'day')}</strong> left this week
         </span>
       </div>
     </section>

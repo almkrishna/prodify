@@ -1,6 +1,8 @@
 import { httpClient } from '../../../core/api/httpClient'
 import { unwrapResponse } from '../../../core/api/unwrap'
+import { toIsoDate } from '../../../shared/lib/format'
 import type { ApiResponse } from '../../../shared/types/api'
+import type { User } from '../../auth/types/auth'
 import type {
   DeleteAccountPayload,
   PasswordChangeResult,
@@ -22,9 +24,15 @@ function triggerDownload(blob: Blob, filename: string) {
 }
 
 export const settingsService = {
-  async getProfile(): Promise<SettingsUser> {
-    const response = await httpClient.get<ApiResponse<SettingsUser>>('/settings/profile')
-    return unwrapResponse(response.data)
+  /** The endpoint replaces every preference, so start from the saved ones. */
+  toPreferences(user: User, changes: Partial<PreferencesPayload>): PreferencesPayload {
+    return {
+      theme_preference: 'dark',
+      timezone: user.timezone,
+      weekly_target_days: user.weekly_target_days,
+      github_username: user.github_username,
+      ...changes,
+    }
   },
 
   async updateProfile(payload: ProfilePayload): Promise<SettingsUser> {
@@ -50,13 +58,13 @@ export const settingsService = {
 
   async downloadJson(): Promise<void> {
     const response = await httpClient.get('/settings/export', { responseType: 'blob' })
-    const stamp = new Date().toISOString().slice(0, 10)
+    const stamp = toIsoDate(new Date())
     triggerDownload(response.data as Blob, `prodify-export-${stamp}.json`)
   },
 
   async downloadCsv(): Promise<void> {
     const response = await httpClient.get('/settings/export.csv', { responseType: 'blob' })
-    const stamp = new Date().toISOString().slice(0, 10)
+    const stamp = toIsoDate(new Date())
     triggerDownload(response.data as Blob, `prodify-activities-${stamp}.csv`)
   },
 

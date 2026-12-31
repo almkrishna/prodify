@@ -42,6 +42,7 @@ Response `data`:
       "repository": "octocat/hello",
       "repository_url": "https://github.com/octocat/hello",
       "activity_date": "2026-10-17",
+      "push_count": 2,
       "commit_count": 3,
       "messages": ["Add README", "Fix typo", "Refactor"],
       "first_commit_time": "10:00",

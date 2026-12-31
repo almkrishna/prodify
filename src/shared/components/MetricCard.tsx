@@ -1,20 +1,25 @@
+import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 type MetricCardProps = {
-  icon: ReactNode
+  icon: LucideIcon
   label: string
-  value: string
-  hint?: string
+  value: ReactNode
+  hint?: ReactNode
   tone?: 'default' | 'coding' | 'success' | 'warning'
 }
 
-export function MetricCard({ icon, label, value, hint, tone = 'default' }: MetricCardProps) {
+export function MetricCard({ icon: Icon, label, value, hint, tone = 'default' }: MetricCardProps) {
   return (
-    <article className="dashboard-metric">
-      <div className={`dashboard-metric-icon ${tone === 'default' ? '' : tone}`.trim()}>{icon}</div>
-      <span>{label}</span>
+    <article className="metric">
+      <div className="metric-label">
+        <span className={`metric-icon ${tone === 'default' ? '' : tone}`.trim()}>
+          <Icon size={16} aria-hidden="true" />
+        </span>
+        {label}
+      </div>
       <strong>{value}</strong>
-      {hint ? <span className="metric-hint">{hint}</span> : null}
+      <span className="metric-hint">{hint ?? '\u00a0'}</span>
     </article>
   )
 }

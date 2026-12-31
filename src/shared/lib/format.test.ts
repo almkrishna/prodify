@@ -3,27 +3,15 @@ import { describe, expect, it } from 'vitest'
 import {
   formatClock,
   formatDuration,
-  formatHours,
+  formatHoursAsDuration,
+  minutesBetween,
   percentChange,
+  pluralize,
   relativeDay,
   sessionWindow,
   toClockTime,
   toIsoDate,
 } from './format'
-
-describe('formatHours', () => {
-  it('drops the decimal for whole hours', () => {
-    expect(formatHours(2)).toBe('2h')
-    expect(formatHours(0)).toBe('0h')
-  })
-  it('keeps one decimal otherwise', () => {
-    expect(formatHours(1.25)).toBe('1.3h')
-    expect(formatHours(0.5)).toBe('0.5h')
-  })
-  it('handles bad input', () => {
-    expect(formatHours(Number.NaN)).toBe('0h')
-  })
-})
 
 describe('formatDuration', () => {
   it('formats minutes, hours and mixed values', () => {
@@ -53,6 +41,26 @@ describe('date helpers', () => {
     expect(relativeDay('2026-10-18', today)).toBe('Today')
     expect(relativeDay('2026-10-17', today)).toBe('Yesterday')
     expect(relativeDay('2026-10-15', today)).toBe('3 days ago')
+    expect(relativeDay('2026-08-02', today)).not.toContain('2026')
+    expect(relativeDay('2025-12-30', today)).toContain('2025')
+  })
+})
+
+describe('small helpers', () => {
+  it('turn decimal hours into a duration', () => {
+    expect(formatHoursAsDuration(1.25)).toBe('1h 15m')
+    expect(formatHoursAsDuration(0.42)).toBe('25m')
+    expect(formatHoursAsDuration(Number.NaN)).toBe('0m')
+  })
+  it('pluralize', () => {
+    expect(pluralize(1, 'day')).toBe('1 day')
+    expect(pluralize(0, 'day')).toBe('0 days')
+    expect(pluralize(2, 'push', 'pushes')).toBe('2 pushes')
+  })
+  it('measure the time between two clock times', () => {
+    expect(minutesBetween('09:15', '10:00')).toBe(45)
+    expect(minutesBetween('10:00', '09:00')).toBe(-60)
+    expect(minutesBetween('', '09:00')).toBeNaN()
   })
 })
 

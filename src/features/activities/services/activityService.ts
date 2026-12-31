@@ -7,6 +7,7 @@ import type {
   ActivityFilters,
   ActivityList,
   ActivityPayload,
+  ActivityVocabulary,
   CodingDetails,
   CodingDetailsPayload,
   GitHubSuggestions,
@@ -31,6 +32,11 @@ export const activityService = {
     return unwrapResponse(response.data)
   },
 
+  async getVocabulary(): Promise<ActivityVocabulary> {
+    const response = await httpClient.get<ApiResponse<ActivityVocabulary>>('/activities/vocabulary')
+    return unwrapResponse(response.data)
+  },
+
   async create(payload: ActivityPayload): Promise<Activity> {
     const response = await httpClient.post<ApiResponse<Activity>>('/activities', payload)
     return unwrapResponse(response.data)
@@ -46,6 +52,14 @@ export const activityService = {
 
   async remove(activityId: number): Promise<void> {
     await httpClient.delete(`/activities/${activityId}`)
+  },
+
+  /** Undo a delete. */
+  async restore(activityId: number): Promise<Activity> {
+    const response = await httpClient.post<ApiResponse<Activity>>(
+      `/activities/${activityId}/restore`,
+    )
+    return unwrapResponse(response.data)
   },
 
   async createCodingDetails(

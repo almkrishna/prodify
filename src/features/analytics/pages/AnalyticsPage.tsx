@@ -1,415 +1,305 @@
-import { useQuery } from '@tanstack/react-query'
-import { BarChart3, CalendarDays, Clock, Code2, Flame, Trophy } from 'lucide-react'
-import { useMemo, useState } from 'react'
-
-import { getErrorMessage } from '../../../core/api/unwrap'
-import { queryKeys } from '../../../core/constants/queryKeys'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
-  applyBarSeries,
-  applyLineSeries,
-  applyPieSeries,
-  chartColors,
-  defaultDarkTheme,
-} from '../../../core/lib/echartsTheme'
-import { EChart } from '../../../shared/components/EChart'
+  CalendarCheck,
+  CalendarDays,
+  Clock,
+  Code2,
+  GraduationCap,
+  Layers,
+  ListChecks,
+} from 'lucide-react'
+import type { ReactNode } from 'react'
+import { useMemo } from 'react'
+import { useSearchParams } from 'react-router-dom'
+
+import { queryKeys } from '../../../core/constants/queryKeys'
+import { chartColors } from '../../../core/lib/echartsTheme'
+import { ChipGroup } from '../../../shared/components/ChipGroup'
 import { EmptyState } from '../../../shared/components/EmptyState'
+import { HoursChart } from '../../../shared/components/HoursChart'
 import { MetricCard } from '../../../shared/components/MetricCard'
 import { PageHeader } from '../../../shared/components/PageHeader'
-import { formatDateLabel, formatDuration, formatHours } from '../../../shared/lib/format'
+import { QueryError } from '../../../shared/components/QueryError'
+import { SectionHeading } from '../../../shared/components/SectionHeading'
+import { formatDuration, formatHoursAsDuration, pluralize } from '../../../shared/lib/format'
+import { Heatmap } from '../components/Heatmap'
+import { ProblemsChart } from '../components/ProblemsChart'
+import { RankedBars } from '../components/RankedBars'
+import { bucketLabels } from '../lib/buckets'
 import { analyticsService } from '../services/analyticsService'
-import type {
-  AnalyticsRange,
-  CodingAnalyticsPoint,
-  ComparisonAnalyticsPoint,
-  HeatmapPoint,
-  LanguageDistributionItem,
-  StudyAnalyticsPoint,
-  SubjectDistributionItem,
-} from '../types/analytics'
+import type { AnalyticsRange, AnalyticsSummary } from '../types/analytics'
 
-const RANGE_OPTIONS: { value: AnalyticsRange; label: string }[] = [
-  { value: '7d', label: '7 days' },
-  { value: '30d', label: '30 days' },
-  { value: '90d', label: '90 days' },
-  { value: 'year', label: 'This year' },
-  { value: 'all', label: 'All time' },
+const RANGES: { value: AnalyticsRange; label: string; before: string }[] = [
+  { value: '7d', label: '7 days', before: 'the 7 days before' },
+  { value: '30d', label: '30 days', before: 'the 30 days before' },
+  { value: '90d', label: '13 weeks', before: 'the 13 weeks before' },
+  { value: '12m', label: '12 months', before: 'a year earlier' },
+  { value: 'all', label: 'All time', before: '' },
 ]
+const DEFAULT_RANGE: AnalyticsRange = '30d'
 
-function axisOptions(labels: string[], legend: string[], series: unknown[]) {
-  return {
-    ...defaultDarkTheme,
-    legend: { ...defaultDarkTheme.legend, data: legend, top: 0 },
-    xAxis: { ...defaultDarkTheme.xAxis, type: 'category', data: labels },
-    yAxis: { ...defaultDarkTheme.yAxis, type: 'value' },
-    series,
-  }
+function changeHint(change: number | null, before: string): string | undefined {
+  if (change === null) return undefined
+  const rounded = Math.round(change)
+  if (rounded === 0) return `Same as ${before}`
+  return `${Math.abs(rounded)}% ${rounded > 0 ? 'more' : 'less'} than ${before}`
 }
 
-const dateLabel = (value: string) => formatDateLabel(value)
-
-function studyOptions(data: StudyAnalyticsPoint[]) {
-  return axisOptions(
-    data.map((item) => dateLabel(item.activity_date)),
-    ['Study hours'],
-    [
-      applyLineSeries(
-        'Study hours',
-        data.map((item) => item.study_hours),
-        chartColors.study,
-      ),
-    ],
+function SummaryCards({ summary, before }: { summary: AnalyticsSummary; before: string }) {
+  return (
+    <section className="metric-grid" aria-label="Summary">
+      <MetricCard
+        icon={Clock}
+        label="Total time"
+        value={formatDuration(summary.total_minutes)}
+        hint={changeHint(summary.change_percentage, before)}
+        tone="success"
+      />
+      <MetricCard icon={CalendarCheck} label="Active days" value={summary.days_active} />
+      <MetricCard icon={Layers} label="Sessions" value={summary.sessions} />
+      <MetricCard
+        icon={GraduationCap}
+        label="Average study"
+        value={formatHoursAsDuration(summary.average_study_session_hours)}
+        hint="per session"
+      />
+      <MetricCard
+        icon={Code2}
+        label="Average coding"
+        value={formatHoursAsDuration(summary.average_coding_session_hours)}
+        hint="per session"
+        tone="coding"
+      />
+      <MetricCard
+        icon={CalendarDays}
+        label="Best weekday"
+        value={summary.most_productive_day ?? '–'}
+        hint="by time logged"
+        tone="warning"
+      />
+    </section>
   )
 }
 
-function codingOptions(data: CodingAnalyticsPoint[]) {
-  return axisOptions(
-    data.map((item) => dateLabel(item.activity_date)),
-    ['Coding hours', 'Problems solved'],
-    [
-      applyLineSeries(
-        'Coding hours',
-        data.map((item) => item.coding_hours),
-        chartColors.coding,
-      ),
-      applyBarSeries(
-        'Problems solved',
-        data.map((item) => item.problems_solved),
-        chartColors.warning,
-      ),
-    ],
-  )
-}
-
-function comparisonOptions(data: ComparisonAnalyticsPoint[]) {
-  return axisOptions(
-    data.map((item) => dateLabel(item.activity_date)),
-    ['Study', 'Coding'],
-    [
-      applyLineSeries(
-        'Study',
-        data.map((item) => item.study_hours),
-        chartColors.study,
-      ),
-      applyLineSeries(
-        'Coding',
-        data.map((item) => item.coding_hours),
-        chartColors.coding,
-      ),
-    ],
-  )
-}
-
-function pieOptions(items: { name: string; value: number }[]) {
-  return {
-    ...defaultDarkTheme,
-    tooltip: {
-      ...defaultDarkTheme.tooltip,
-      trigger: 'item',
-      formatter: (params: { name: string; value: number; percent: number }) =>
-        `${params.name}: ${formatDuration(params.value)} (${params.percent}%)`,
-    },
-    legend: { ...defaultDarkTheme.legend, bottom: 0, type: 'scroll' },
-    series: [applyPieSeries(items)],
-  }
-}
-
-function heatmapOptions(data: HeatmapPoint[]) {
-  const startDate = data[0]?.activity_date ?? new Date().toISOString().slice(0, 10)
-  const endDate = data.at(-1)?.activity_date ?? startDate
-
-  return {
-    ...defaultDarkTheme,
-    tooltip: {
-      ...defaultDarkTheme.tooltip,
-      trigger: 'item',
-      formatter: (params: { value: [string, number, number] }) => {
-        const [activityDate, minutes] = params.value
-        return `${formatDateLabel(activityDate, { weekday: 'short', month: 'short', day: 'numeric' })}<br />${formatDuration(minutes)} logged`
-      },
-    },
-    visualMap: {
-      min: 0,
-      max: 4,
-      type: 'piecewise',
-      orient: 'horizontal',
-      left: 'center',
-      bottom: 0,
-      textStyle: { color: chartColors.muted },
-      inRange: { color: ['#15161b', '#164e63', '#0e7490', '#06b6d4', '#67e8f9'] },
-    },
-    calendar: {
-      top: 24,
-      left: 28,
-      right: 12,
-      bottom: 58,
-      range: [startDate, endDate],
-      cellSize: ['auto', 14],
-      splitLine: { lineStyle: { color: chartColors.grid } },
-      itemStyle: { color: '#15161b', borderColor: '#0b0c10', borderWidth: 3 },
-      dayLabel: { color: chartColors.muted, firstDay: 1 },
-      monthLabel: { color: chartColors.muted },
-      yearLabel: { show: false },
-    },
-    series: [
-      {
-        type: 'heatmap',
-        coordinateSystem: 'calendar',
-        data: data.map((item) => [item.activity_date, item.total_minutes, item.level]),
-      },
-    ],
-  }
-}
-
-function ChartPanel({
+function Panel({
   title,
   description,
+  query,
   isEmpty,
-  isLoading,
+  emptyText = 'Nothing logged in this period.',
+  className = '',
   children,
 }: {
   title: string
   description?: string
+  query: { isLoading: boolean; isError: boolean; error: unknown; refetch: () => unknown }
   isEmpty: boolean
-  isLoading: boolean
-  children: React.ReactNode
+  emptyText?: string
+  className?: string
+  children: ReactNode
 }) {
   return (
-    <article className="dashboard-panel">
-      <div className="section-heading">
-        <div>
-          <h2>{title}</h2>
-          {description ? <p>{description}</p> : null}
-        </div>
-      </div>
-      {isLoading ? (
-        <div className="skeleton" style={{ height: 280 }} />
+    <section className={`panel ${className}`.trim()}>
+      <SectionHeading title={title} description={description} />
+      {query.isLoading ? (
+        <div className="skeleton" style={{ height: 220 }} />
+      ) : query.isError ? (
+        <QueryError title="Unable to load this chart" error={query.error} onRetry={query.refetch} />
       ) : isEmpty ? (
-        <EmptyState description="No data for this period." />
+        <EmptyState description={emptyText} />
       ) : (
         children
       )}
-    </article>
+    </section>
   )
 }
 
 export function AnalyticsPage() {
-  const [range, setRange] = useState<AnalyticsRange>('30d')
+  const [params, setParams] = useSearchParams()
+  const selected = RANGES.find((option) => option.value === params.get('range'))
+  const { value: range, before } = selected ?? RANGES.find((r) => r.value === DEFAULT_RANGE)!
 
-  const studyQuery = useQuery({
-    queryKey: [...queryKeys.analytics, 'study', range],
-    queryFn: () => analyticsService.getStudy(range),
-  })
-  const codingQuery = useQuery({
-    queryKey: [...queryKeys.analytics, 'coding', range],
-    queryFn: () => analyticsService.getCoding(range),
-  })
-  const comparisonQuery = useQuery({
-    queryKey: [...queryKeys.analytics, 'comparison', range],
-    queryFn: () => analyticsService.getComparison(range),
+  const trendQuery = useQuery({
+    queryKey: [...queryKeys.analytics, 'trend', range],
+    queryFn: () => analyticsService.getTrend(range),
+    placeholderData: keepPreviousData,
   })
   const subjectsQuery = useQuery({
     queryKey: [...queryKeys.analytics, 'subjects', range],
     queryFn: () => analyticsService.getSubjects(range),
+    placeholderData: keepPreviousData,
   })
   const languagesQuery = useQuery({
     queryKey: [...queryKeys.analytics, 'languages', range],
     queryFn: () => analyticsService.getLanguages(range),
-  })
-  const heatmapQuery = useQuery({
-    queryKey: [...queryKeys.analytics, 'heatmap'],
-    queryFn: () => analyticsService.getHeatmap('year'),
+    placeholderData: keepPreviousData,
   })
   const insightsQuery = useQuery({
     queryKey: [...queryKeys.analytics, 'insights', range],
     queryFn: () => analyticsService.getInsights(range),
+    placeholderData: keepPreviousData,
+  })
+  const heatmapQuery = useQuery({
+    queryKey: [...queryKeys.analytics, 'heatmap'],
+    queryFn: analyticsService.getHeatmap,
   })
 
-  const study = useMemo(() => studyOptions(studyQuery.data ?? []), [studyQuery.data])
-  const coding = useMemo(() => codingOptions(codingQuery.data ?? []), [codingQuery.data])
-  const comparison = useMemo(
-    () => comparisonOptions(comparisonQuery.data ?? []),
-    [comparisonQuery.data],
-  )
-  const subjects = useMemo(
+  const trend = trendQuery.data
+  const points = useMemo(
     () =>
-      pieOptions(
-        (subjectsQuery.data ?? []).map((item: SubjectDistributionItem) => ({
-          name: item.subject,
-          value: item.total_minutes,
-        })),
-      ),
-    [subjectsQuery.data],
+      (trend?.items ?? []).map((item) => ({
+        ...bucketLabels(item.activity_date, trend?.granularity ?? 'day'),
+        studyMinutes: item.study_minutes,
+        codingMinutes: item.coding_minutes,
+        problems: item.problems_solved,
+      })),
+    [trend],
   )
-  const languages = useMemo(
-    () =>
-      pieOptions(
-        (languagesQuery.data ?? []).map((item: LanguageDistributionItem) => ({
-          name: item.language,
-          value: item.total_minutes,
-        })),
-      ),
-    [languagesQuery.data],
-  )
-  const heatmap = useMemo(() => heatmapOptions(heatmapQuery.data ?? []), [heatmapQuery.data])
-
   const summary = insightsQuery.data?.summary
-  const anyError = [
-    studyQuery,
-    codingQuery,
-    comparisonQuery,
-    subjectsQuery,
-    languagesQuery,
-    heatmapQuery,
-    insightsQuery,
-  ].find((query) => query.isError)
+  const hasProblems = points.some((point) => point.problems > 0)
 
   return (
     <>
       <PageHeader
+        documentTitle="Analytics"
         eyebrow="Analyze"
-        title="Your learning, charted"
-        subtitle="Every chart is computed from your sessions when you open this page. Study is cyan, coding is orange."
+        title="Where your time goes"
+        subtitle="Worked out from your sessions each time you open this page."
         actions={
-          <div className="chip-row" role="radiogroup" aria-label="Date range">
-            {RANGE_OPTIONS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={range === option.value}
-                className={`chip ${range === option.value ? 'active' : ''}`.trim()}
-                onClick={() => setRange(option.value)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
+          <ChipGroup
+            label="Date range"
+            options={RANGES}
+            value={range}
+            onChange={(next) =>
+              setParams(next === DEFAULT_RANGE ? {} : { range: next }, {
+                replace: true,
+                preventScrollReset: true,
+              })
+            }
+          />
         }
       />
 
-      {anyError ? (
-        <EmptyState
-          title="Some analytics failed to load"
-          description={getErrorMessage(anyError.error)}
+      {summary ? <SummaryCards summary={summary} before={before} /> : null}
+
+      <Panel
+        title="Time logged"
+        description={trend ? `Per ${trend.granularity}` : undefined}
+        query={trendQuery}
+        isEmpty={points.length === 0}
+      >
+        <HoursChart
+          points={points}
+          height={280}
+          ariaLabel={`Study ${formatDuration(summary?.study_minutes ?? 0)} and coding ${formatDuration(summary?.coding_minutes ?? 0)} over the selected period. The table below has every value.`}
         />
-      ) : null}
+        <details className="chart-table">
+          <summary>
+            <ListChecks size={14} aria-hidden="true" />
+            Show as table
+          </summary>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Period</th>
+                  <th scope="col">Study</th>
+                  <th scope="col">Coding</th>
+                  <th scope="col">Problems</th>
+                </tr>
+              </thead>
+              <tbody>
+                {points.map((point) => (
+                  <tr key={point.title}>
+                    <th scope="row">{point.title}</th>
+                    <td>{formatDuration(point.studyMinutes)}</td>
+                    <td>{formatDuration(point.codingMinutes)}</td>
+                    <td>{point.problems}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </Panel>
 
-      {summary ? (
-        <section className="grid grid-metrics">
-          <MetricCard
-            icon={<Flame size={18} />}
-            label="Current streak"
-            value={`${summary.current_streak}d`}
-            tone="warning"
-          />
-          <MetricCard
-            icon={<Trophy size={18} />}
-            label="Longest streak"
-            value={`${summary.longest_streak}d`}
-            tone="success"
-          />
-          <MetricCard
-            icon={<Clock size={18} />}
-            label="Avg study session"
-            value={formatHours(summary.average_study_session_hours)}
-          />
-          <MetricCard
-            icon={<Code2 size={18} />}
-            label="Avg coding session"
-            value={formatHours(summary.average_coding_session_hours)}
-            tone="coding"
-          />
-          <MetricCard
-            icon={<CalendarDays size={18} />}
-            label="Best weekday"
-            value={summary.most_productive_day ?? 'No data'}
-          />
-          <MetricCard
-            icon={<BarChart3 size={18} />}
-            label="Top subject"
-            value={summary.most_studied_subject ?? 'No data'}
-          />
-        </section>
-      ) : null}
-
-      <section className="analytics-layout">
-        <ChartPanel
-          title="Study hours"
-          isEmpty={!studyQuery.data?.length}
-          isLoading={studyQuery.isLoading}
-        >
-          <EChart option={study} height={280} ariaLabel="Study hours over time" />
-        </ChartPanel>
-
-        <ChartPanel
-          title="Coding hours and problems"
-          isEmpty={!codingQuery.data?.length}
-          isLoading={codingQuery.isLoading}
-        >
-          <EChart
-            option={coding}
-            height={280}
-            ariaLabel="Coding hours and problems solved over time"
-          />
-        </ChartPanel>
-
-        <ChartPanel
-          title="Study vs coding"
-          description="Balance between learning and applying."
-          isEmpty={!comparisonQuery.data?.length}
-          isLoading={comparisonQuery.isLoading}
-        >
-          <EChart option={comparison} height={280} ariaLabel="Study versus coding hours" />
-        </ChartPanel>
-
-        <ChartPanel
+      <div className="two-columns">
+        <Panel
           title="Subjects"
+          description="Study time. Pick one to see its sessions."
+          query={subjectsQuery}
           isEmpty={!subjectsQuery.data?.length}
-          isLoading={subjectsQuery.isLoading}
+          emptyText="Add a subject to your study sessions to see how they compare."
         >
-          <EChart option={subjects} height={280} ariaLabel="Study time by subject" />
-        </ChartPanel>
+          <RankedBars
+            color={chartColors.study}
+            items={(subjectsQuery.data ?? []).map((item) => ({
+              name: item.subject,
+              minutes: item.total_minutes,
+              percentage: item.percentage,
+              to: `/activities?subject=${encodeURIComponent(item.subject)}`,
+            }))}
+          />
+        </Panel>
 
-        <ChartPanel
+        <Panel
           title="Languages"
+          description="Coding time."
+          query={languagesQuery}
           isEmpty={!languagesQuery.data?.length}
-          isLoading={languagesQuery.isLoading}
+          emptyText="Add a language to your coding sessions to see how they compare."
         >
-          <EChart option={languages} height={280} ariaLabel="Coding time by language" />
-        </ChartPanel>
+          <RankedBars
+            color={chartColors.coding}
+            items={(languagesQuery.data ?? []).map((item) => ({
+              name: item.language,
+              minutes: item.total_minutes,
+              percentage: item.percentage,
+              detail: item.problems_solved
+                ? `${pluralize(item.problems_solved, 'problem')} solved`
+                : undefined,
+            }))}
+          />
+        </Panel>
+      </div>
 
-        <ChartPanel
-          title="Activity heatmap"
-          description="This year, one cell per day."
-          isEmpty={!heatmapQuery.data?.length}
-          isLoading={heatmapQuery.isLoading}
+      {hasProblems ? (
+        <Panel
+          title="Problems solved"
+          description={trend ? `Per ${trend.granularity}` : undefined}
+          query={trendQuery}
+          isEmpty={false}
         >
-          <EChart option={heatmap} height={280} ariaLabel="Daily activity heatmap for the year" />
-        </ChartPanel>
-      </section>
+          <ProblemsChart points={points} />
+        </Panel>
+      ) : null}
 
-      <section className="panel">
-        <div className="section-heading">
-          <div>
-            <h2>Insights for this range</h2>
-            <p>Rule-based observations. For what to do about them, open Improve.</p>
-          </div>
+      <Panel
+        title="Twelve months"
+        description="One square per day. Brighter means more time."
+        query={heatmapQuery}
+        isEmpty={!heatmapQuery.data?.some((day) => day.total_minutes > 0)}
+        emptyText="Your active days appear here."
+      >
+        <Heatmap points={heatmapQuery.data ?? []} />
+      </Panel>
+
+      <Panel
+        title="What stands out"
+        query={insightsQuery}
+        isEmpty={!insightsQuery.data?.items.length}
+        emptyText="Log a few sessions in this period to see patterns."
+      >
+        <div className="insight-grid">
+          {insightsQuery.data?.items.map((insight) => (
+            <article className="item insight" key={`${insight.type}-${insight.title}`}>
+              <h3>{insight.title}</h3>
+              {insight.value ? <strong>{insight.value}</strong> : null}
+              <p>{insight.description}</p>
+            </article>
+          ))}
         </div>
-        {insightsQuery.isLoading ? <div className="skeleton" style={{ height: 90 }} /> : null}
-        {insightsQuery.data?.items.length ? (
-          <div className="analytics-insight-list">
-            {insightsQuery.data.items.map((insight, index) => (
-              <article key={`${insight.type}-${index}`} className="analytics-insight">
-                <strong>{insight.title}</strong>
-                <p>{insight.description}</p>
-                {insight.value ? <span>{insight.value}</span> : null}
-              </article>
-            ))}
-          </div>
-        ) : !insightsQuery.isLoading ? (
-          <EmptyState description="No insights for this period yet." />
-        ) : null}
-      </section>
+      </Panel>
     </>
   )
 }

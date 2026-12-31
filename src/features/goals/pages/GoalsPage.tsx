@@ -1,248 +1,183 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Archive, CheckCircle2, Edit2, Plus, Target, Trash2, TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
+import { Plus } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 
 import { getErrorMessage } from '../../../core/api/unwrap'
 import { queryKeys } from '../../../core/constants/queryKeys'
+import { ChipGroup } from '../../../shared/components/ChipGroup'
+import { ConfirmDialog } from '../../../shared/components/ConfirmDialog'
 import { EmptyState } from '../../../shared/components/EmptyState'
-import { MetricCard } from '../../../shared/components/MetricCard'
 import { PageHeader } from '../../../shared/components/PageHeader'
+import { QueryError } from '../../../shared/components/QueryError'
+import { SectionHeading } from '../../../shared/components/SectionHeading'
+import { useToast } from '../../../shared/components/toastContext'
+import { useInvalidate } from '../../../shared/hooks/useInvalidate'
+import { pluralize } from '../../../shared/lib/format'
+import { GoalCard } from '../components/GoalCard'
 import { GoalForm } from '../components/GoalForm'
 import { goalService } from '../services/goalService'
 import type { Goal, GoalPayload, GoalStatus } from '../types/goal'
 
-type FormMode = {
-  type: 'create' | 'edit'
-  goal: Goal | null
-} | null
+type StatusFilter = GoalStatus | ''
+type OpenForm = { goal: Goal | null }
 
-function formatGoalValue(value: number, goalType: Goal['goal_type']) {
-  if (goalType === 'Hours') {
-    return `${value.toFixed(value % 1 === 0 ? 0 : 1)}h`
-  }
-
-  return String(value)
-}
+const GOAL_KEYS = [queryKeys.goals, queryKeys.dashboard, queryKeys.analytics]
 
 export function GoalsPage() {
-  const queryClient = useQueryClient()
-  const [statusFilter, setStatusFilter] = useState<GoalStatus | ''>('')
-  const [formMode, setFormMode] = useState<FormMode>(null)
-  const [formError, setFormError] = useState<string | null>(null)
+  const showToast = useToast()
+  const invalidate = useInvalidate(GOAL_KEYS)
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('')
+  const [openForm, setOpenForm] = useState<OpenForm | null>(null)
+  const [goalToDelete, setGoalToDelete] = useState<Goal | null>(null)
+  const formRef = useRef<HTMLElement | null>(null)
 
   const goalsQuery = useQuery({
     queryKey: [...queryKeys.goals, statusFilter],
     queryFn: () => goalService.list(statusFilter),
+    placeholderData: keepPreviousData,
   })
 
-  async function invalidate() {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: queryKeys.goals }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.analytics }),
-    ])
-  }
-
-  const saveGoalMutation = useMutation({
-    mutationFn: (payload: GoalPayload) =>
-      formMode?.type === 'edit' && formMode.goal
-        ? goalService.update(formMode.goal.id, payload)
-        : goalService.create(payload),
-    onSuccess: async () => {
-      setFormMode(null)
-      setFormError(null)
+  const saveMutation = useMutation({
+    mutationFn: ({ goal, payload }: { goal: Goal | null; payload: GoalPayload }) =>
+      goal ? goalService.update(goal.id, payload) : goalService.create(payload),
+    onSuccess: async (_, { goal }) => {
+      setOpenForm(null)
+      showToast(goal ? 'Goal updated.' : 'Goal created.')
       await invalidate()
     },
-    onError: (error) => setFormError(getErrorMessage(error, 'Unable to save this goal.')),
   })
 
-  const deleteGoalMutation = useMutation({
-    mutationFn: (goalId: number) => goalService.remove(goalId),
-    onSuccess: invalidate,
+  const deleteMutation = useMutation({
+    mutationFn: (goal: Goal) => goalService.remove(goal.id),
+    onSuccess: async (_, goal) => {
+      setOpenForm((current) => (current?.goal?.id === goal.id ? null : current))
+      showToast(`Deleted "${goal.title}".`)
+      await invalidate()
+    },
+    onError: (error) => showToast(getErrorMessage(error), { tone: 'danger' }),
   })
 
-  const goals = goalsQuery.data?.items ?? []
+  useEffect(() => {
+    if (openForm) formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [openForm])
+
+  function open(goal: Goal | null) {
+    saveMutation.reset()
+    setOpenForm({ goal })
+  }
+
+  const data = goalsQuery.data
+  const total = data ? data.active_count + data.completed_count + data.archived_count : 0
+  const filterOptions: { value: StatusFilter; label: string }[] = [
+    { value: '', label: `All ${total}` },
+    { value: 'Active', label: `Active ${data?.active_count ?? 0}` },
+    { value: 'Completed', label: `Completed ${data?.completed_count ?? 0}` },
+    { value: 'Archived', label: `Archived ${data?.archived_count ?? 0}` },
+  ]
 
   return (
     <>
       <PageHeader
+        documentTitle="Goals"
         eyebrow="Goals"
         title="Long-term targets"
-        subtitle="Progress is calculated from your logged sessions. Pick targets measured in hours, problems or sessions."
+        subtitle="Progress follows from the sessions you log. Nothing to update by hand."
         actions={
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => {
-              setFormError(null)
-              setFormMode({ type: 'create', goal: null })
-            }}
-          >
-            <Plus size={16} />
+          <button type="button" className="btn-primary" onClick={() => open(null)}>
+            <Plus size={16} aria-hidden="true" />
             New goal
           </button>
         }
       />
 
-      <section className="grid grid-metrics">
-        <MetricCard
-          icon={<Target size={18} />}
-          label="Active"
-          value={String(goalsQuery.data?.active_count ?? 0)}
-        />
-        <MetricCard
-          icon={<CheckCircle2 size={18} />}
-          label="Completed"
-          value={String(goalsQuery.data?.completed_count ?? 0)}
-          tone="success"
-        />
-        <MetricCard
-          icon={<Archive size={18} />}
-          label="Archived"
-          value={String(goalsQuery.data?.archived_count ?? 0)}
-        />
-        <MetricCard
-          icon={<TriangleAlert size={18} />}
-          label="Overdue"
-          value={String(goalsQuery.data?.overdue_count ?? 0)}
-          tone="warning"
-        />
-      </section>
-
-      {formMode ? (
-        <section className="panel" aria-label="Goal form">
-          <div className="section-heading">
-            <div>
-              <h2>{formMode.type === 'edit' ? 'Edit goal' : 'Create goal'}</h2>
-              <p>Progress updates automatically as sessions are logged.</p>
-            </div>
-          </div>
+      {openForm ? (
+        <section
+          className="panel"
+          aria-label="Goal form"
+          ref={formRef}
+          style={{ scrollMarginTop: 84 }}
+        >
+          <SectionHeading title={openForm.goal ? 'Edit goal' : 'New goal'} />
           <GoalForm
-            key={formMode.goal?.id ?? 'new'}
-            goal={formMode.goal}
-            error={formError}
-            isSubmitting={saveGoalMutation.isPending}
-            onCancel={() => {
-              setFormMode(null)
-              setFormError(null)
-            }}
-            onSubmit={async (payload) => {
-              await saveGoalMutation.mutateAsync(payload)
-            }}
+            key={openForm.goal?.id ?? 'new'}
+            goal={openForm.goal}
+            error={
+              saveMutation.isError
+                ? getErrorMessage(saveMutation.error, 'Unable to save this goal.')
+                : null
+            }
+            isSubmitting={saveMutation.isPending}
+            onCancel={() => setOpenForm(null)}
+            onSubmit={(payload) => saveMutation.mutate({ goal: openForm.goal, payload })}
           />
         </section>
       ) : null}
 
       <section className="panel">
-        <div className="section-heading">
-          <div>
-            <h2>Goal list</h2>
-            <p>{goalsQuery.data ? `${goals.length} shown` : 'Loading goals'}</p>
-          </div>
-          <div className="chip-row" role="radiogroup" aria-label="Status filter">
-            {(['', 'Active', 'Completed', 'Archived'] as (GoalStatus | '')[]).map((status) => (
-              <button
-                key={status || 'all'}
-                type="button"
-                role="radio"
-                aria-checked={statusFilter === status}
-                className={`chip ${statusFilter === status ? 'active' : ''}`.trim()}
-                onClick={() => setStatusFilter(status)}
-              >
-                {status || 'All'}
-              </button>
-            ))}
-          </div>
-        </div>
+        <SectionHeading
+          title="Your goals"
+          description={
+            data?.overdue_count ? `${pluralize(data.overdue_count, 'goal')} overdue` : undefined
+          }
+          action={
+            <ChipGroup
+              label="Status filter"
+              options={filterOptions}
+              value={statusFilter}
+              onChange={setStatusFilter}
+            />
+          }
+        />
 
-        {goalsQuery.isLoading ? <div className="skeleton" style={{ height: 120 }} /> : null}
-        {goalsQuery.isError ? <EmptyState description={getErrorMessage(goalsQuery.error)} /> : null}
-
-        {!goalsQuery.isLoading && !goalsQuery.isError && goals.length === 0 ? (
-          <EmptyState
-            title="No goals yet"
-            description="Create a goal to track hours, solved problems, or logged sessions."
+        {goalsQuery.isLoading ? <div className="skeleton" style={{ height: 160 }} /> : null}
+        {goalsQuery.isError ? (
+          <QueryError
+            title="Unable to load your goals"
+            error={goalsQuery.error}
+            onRetry={goalsQuery.refetch}
           />
         ) : null}
 
-        <div className="goal-list">
-          {goals.map((goal) => (
-            <article className="goal-card" key={goal.id}>
-              <div className="goal-card-header">
-                <div>
-                  <span className={goal.is_overdue ? 'goal-status overdue' : 'goal-status'}>
-                    {goal.is_overdue ? 'Overdue' : goal.status}
-                  </span>
-                  <h3>{goal.title}</h3>
-                  {goal.description ? <p>{goal.description}</p> : null}
-                </div>
-                <div className="timeline-actions">
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label={`Edit ${goal.title}`}
-                    onClick={() => {
-                      setFormError(null)
-                      setFormMode({ type: 'edit', goal })
-                    }}
-                  >
-                    <Edit2 size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-button danger"
-                    aria-label={`Delete ${goal.title}`}
-                    disabled={deleteGoalMutation.isPending}
-                    onClick={() => {
-                      if (window.confirm(`Delete goal "${goal.title}"?`)) {
-                        deleteGoalMutation.mutate(goal.id)
-                      }
-                    }}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-              </div>
+        {data && data.items.length === 0 ? (
+          total === 0 ? (
+            <EmptyState
+              title="No goals yet"
+              description="Pick something you want to put time into, such as 40 hours of SQL by June."
+              action={
+                <button type="button" className="btn-secondary" onClick={() => open(null)}>
+                  Create a goal
+                </button>
+              }
+            />
+          ) : (
+            <EmptyState description={`No ${statusFilter.toLowerCase()} goals.`} />
+          )
+        ) : null}
 
-              <div className="goal-progress-row">
-                <div>
-                  <strong>{Math.round(goal.completion_percentage)}%</strong>
-                  <span>complete</span>
-                </div>
-                <progress
-                  value={goal.completion_percentage}
-                  max={100}
-                  aria-label={`${goal.title} progress`}
-                />
-              </div>
-
-              <dl className="activity-meta">
-                <div>
-                  <dt>Type</dt>
-                  <dd>{goal.goal_type}</dd>
-                </div>
-                <div>
-                  <dt>Progress</dt>
-                  <dd>
-                    {formatGoalValue(goal.progress_value, goal.goal_type)} /{' '}
-                    {formatGoalValue(goal.target_value, goal.goal_type)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Remaining</dt>
-                  <dd>{formatGoalValue(goal.remaining_value, goal.goal_type)}</dd>
-                </div>
-                {goal.deadline ? (
-                  <div>
-                    <dt>Deadline</dt>
-                    <dd>{goal.deadline}</dd>
-                  </div>
-                ) : null}
-              </dl>
-            </article>
+        <div className="item-list" aria-busy={goalsQuery.isPlaceholderData}>
+          {data?.items.map((goal) => (
+            <GoalCard
+              key={goal.id}
+              goal={goal}
+              onEdit={() => open(goal)}
+              onDelete={() => setGoalToDelete(goal)}
+            />
           ))}
         </div>
       </section>
+
+      {goalToDelete ? (
+        <ConfirmDialog
+          title={`Delete "${goalToDelete.title}"?`}
+          description="The goal is removed for good. Your logged sessions stay."
+          confirmLabel="Delete goal"
+          onCancel={() => setGoalToDelete(null)}
+          onConfirm={() => {
+            deleteMutation.mutate(goalToDelete)
+            setGoalToDelete(null)
+          }}
+        />
+      ) : null}
     </>
   )
 }

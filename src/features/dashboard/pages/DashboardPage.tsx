@@ -1,21 +1,22 @@
 import { useQuery } from '@tanstack/react-query'
-import { Clock, Code2, Flame, Layers, Sparkles, Target, Trophy } from 'lucide-react'
+import { Clock, Code2, Flame, Layers, Plus, Target, TrendingUp } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
-import { getErrorMessage } from '../../../core/api/unwrap'
 import { queryKeys } from '../../../core/constants/queryKeys'
-import { applyBarSeries, chartColors, defaultDarkTheme } from '../../../core/lib/echartsTheme'
-import { Banner } from '../../../shared/components/Banner'
-import { EChart } from '../../../shared/components/EChart'
 import { EmptyState } from '../../../shared/components/EmptyState'
+import { HoursChart } from '../../../shared/components/HoursChart'
 import { MetricCard } from '../../../shared/components/MetricCard'
 import { PageHeader } from '../../../shared/components/PageHeader'
+import { PageSkeleton } from '../../../shared/components/PageSkeleton'
+import { QueryError } from '../../../shared/components/QueryError'
+import { SectionHeading } from '../../../shared/components/SectionHeading'
 import {
   formatDateLabel,
   formatDuration,
-  formatHours,
+  formatHoursAsDuration,
   formatTime,
+  pluralize,
   relativeDay,
 } from '../../../shared/lib/format'
 import { useAuth } from '../../auth/context/useAuth'
@@ -24,180 +25,145 @@ import { ConsistencyCard } from '../components/ConsistencyCard'
 import { dashboardService } from '../services/dashboardService'
 import type { DashboardData } from '../types/dashboard'
 
-function buildChartOption(data: DashboardData['mini_chart']) {
-  return {
-    ...defaultDarkTheme,
-    legend: { ...defaultDarkTheme.legend, data: ['Study', 'Coding'], top: 0 },
-    xAxis: {
-      ...defaultDarkTheme.xAxis,
-      type: 'category',
-      data: data.map((item) => formatDateLabel(item.activity_date, { weekday: 'short' })),
-    },
-    yAxis: {
-      ...defaultDarkTheme.yAxis,
-      type: 'value',
-      name: 'hours',
-      nameTextStyle: { color: chartColors.muted },
-    },
-    series: [
-      {
-        ...applyBarSeries(
-          'Study',
-          data.map((item) => item.study_hours),
-          chartColors.study,
-        ),
-        stack: 'hours',
-      },
-      {
-        ...applyBarSeries(
-          'Coding',
-          data.map((item) => item.coding_hours),
-          chartColors.coding,
-        ),
-        stack: 'hours',
-      },
-    ],
-  }
-}
-
 function greeting() {
   const hour = new Date().getHours()
-  if (hour < 5) return 'Late night'
+  if (hour < 5) return 'Up late'
   if (hour < 12) return 'Good morning'
   if (hour < 17) return 'Good afternoon'
   return 'Good evening'
 }
 
+function FirstSteps() {
+  return (
+    <section className="panel first-steps">
+      <h2>Your dashboard fills itself</h2>
+      <p>
+        Log one session and the charts, streaks and weekly review start working. It takes about ten
+        seconds.
+      </p>
+      <Link className="btn-primary" to="/activities">
+        Log your first session
+      </Link>
+    </section>
+  )
+}
+
 function DashboardContent({ data }: { data: DashboardData }) {
-  const chartOption = useMemo(() => buildChartOption(data.mini_chart), [data.mini_chart])
-  const hasChartData = data.mini_chart.some((item) => item.study_hours + item.coding_hours > 0)
+  const chartPoints = useMemo(
+    () =>
+      data.mini_chart.map((day) => ({
+        label: formatDateLabel(day.activity_date, { weekday: 'short' }),
+        title: formatDateLabel(day.activity_date, {
+          weekday: 'long',
+          month: 'short',
+          day: 'numeric',
+        }),
+        studyMinutes: Math.round(day.study_hours * 60),
+        codingMinutes: Math.round(day.coding_hours * 60),
+      })),
+    [data.mini_chart],
+  )
+  const weekMinutes = chartPoints.reduce(
+    (total, point) => total + point.studyMinutes + point.codingMinutes,
+    0,
+  )
+  const isRecord = data.streak.current > 0 && data.streak.current === data.streak.longest
 
   return (
     <>
-      {data.due_reviews > 0 ? (
-        <Banner
-          tone="info"
-          title={`${data.due_reviews} recall ${data.due_reviews === 1 ? 'check' : 'checks'} due`}
-          description="Thirty seconds each. Checking what you still remember is how learning sticks."
-          action={
-            <Link className="btn-secondary btn-sm" to="/review#recall">
-              Review now
-            </Link>
-          }
-        />
-      ) : null}
+      {data.has_activity_data ? null : <FirstSteps />}
 
-      <ConsistencyCard consistency={data.consistency} />
+      <ConsistencyCard consistency={data.consistency} today={data.local_date} />
 
-      <section className="grid grid-metrics">
+      <section className="metric-grid" aria-label="Today and recent totals">
         <MetricCard
-          icon={<Clock size={18} />}
+          icon={Clock}
           label="Study today"
-          value={formatHours(data.today.study_hours)}
+          value={formatHoursAsDuration(data.today.study_hours)}
         />
         <MetricCard
-          icon={<Code2 size={18} />}
+          icon={Code2}
           label="Coding today"
-          value={formatHours(data.today.coding_hours)}
+          value={formatHoursAsDuration(data.today.coding_hours)}
           tone="coding"
         />
         <MetricCard
-          icon={<Layers size={18} />}
+          icon={Layers}
           label="Sessions today"
-          value={String(data.today.sessions)}
+          value={data.today.sessions}
           hint={
-            data.today.problems_solved ? `${data.today.problems_solved} problems solved` : undefined
+            data.today.problems_solved
+              ? `${pluralize(data.today.problems_solved, 'problem')} solved`
+              : undefined
           }
         />
         <MetricCard
-          icon={<Flame size={18} />}
-          label="Day streak"
-          value={`${data.streak.current}`}
-          hint={`Longest ${data.streak.longest}`}
-          tone="warning"
-        />
-        <MetricCard
-          icon={<Trophy size={18} />}
-          label="Weeks on target"
-          value={String(data.consistency.weeks_streak)}
+          icon={TrendingUp}
+          label="Last 7 days"
+          value={formatDuration(weekMinutes)}
           tone="success"
         />
         <MetricCard
-          icon={<Target size={18} />}
+          icon={Flame}
+          label="Day streak"
+          value={data.streak.current}
+          hint={isRecord ? 'Your best yet' : `Best: ${pluralize(data.streak.longest, 'day')}`}
+          tone="warning"
+        />
+        <MetricCard
+          icon={Target}
           label="Goal progress"
-          value={data.goal_progress ? `${Math.round(data.goal_progress.completed)}%` : 'None'}
+          value={data.goal_progress ? `${Math.round(data.goal_progress.completed)}%` : '–'}
           hint={
-            data.goal_progress
-              ? `${data.goal_progress.active_goals} active ${data.goal_progress.active_goals === 1 ? 'goal' : 'goals'}`
-              : 'Create one in Goals'
+            data.goal_progress ? (
+              pluralize(data.goal_progress.active_goals, 'active goal')
+            ) : (
+              <Link to="/goals">Set a goal</Link>
+            )
           }
         />
       </section>
 
-      {!data.has_activity_data ? (
-        <section className="dashboard-empty">
-          <h2>Nothing logged yet.</h2>
-          <p>
-            Start a timer or quick-log a session. The dashboard, analytics and weekly review all
-            build from it.
-          </p>
-          <Link className="btn-primary" to="/activities">
-            Log your first session
-          </Link>
-        </section>
-      ) : null}
+      <ReviewPrompts limit={3} compact />
 
       <section className="dashboard-layout">
-        <article className="dashboard-panel">
-          <div className="section-heading">
-            <div>
-              <h2>Last 7 days</h2>
-              <p>Hours per day, study in cyan and coding in orange.</p>
-            </div>
-            <Link to="/analytics">Full analytics</Link>
-          </div>
-          {hasChartData ? (
-            <EChart
-              option={chartOption}
-              height={260}
-              ariaLabel="Hours logged in the last seven days"
+        <article className="panel chart-panel">
+          <SectionHeading
+            title="Last 7 days"
+            action={<Link to="/analytics">Full analytics</Link>}
+          />
+          {weekMinutes > 0 ? (
+            <HoursChart
+              points={chartPoints}
+              ariaLabel={`${formatDuration(weekMinutes)} logged in the last seven days`}
             />
           ) : (
-            <EmptyState description="No hours in the last seven days yet." />
+            <EmptyState description="Nothing logged in the last seven days." />
           )}
         </article>
 
-        <article className="dashboard-panel">
-          <div className="section-heading">
-            <div>
-              <h2>Recent sessions</h2>
-            </div>
-            <Link to="/activities">View all</Link>
-          </div>
+        <article className="panel">
+          <SectionHeading title="Recent sessions" action={<Link to="/activities">View all</Link>} />
           {data.recent_activities.length === 0 ? (
-            <EmptyState description="No sessions yet." />
+            <EmptyState description="Your latest sessions show up here." />
           ) : (
-            <div className="dashboard-recent-list">
+            <ul className="recent-list">
               {data.recent_activities.map((activity) => (
-                <article className="dashboard-recent-item" key={activity.id}>
+                <li key={activity.id} className={activity.activity_type.toLowerCase()}>
                   <div>
-                    <span className={`activity-pill ${activity.activity_type.toLowerCase()}`}>
-                      {activity.activity_type}
-                    </span>
                     <h3>{activity.activity_name}</h3>
                     <p>
-                      {relativeDay(activity.activity_date)} at {formatTime(activity.start_time)}
+                      {activity.activity_type} · {relativeDay(activity.activity_date)} at{' '}
+                      {formatTime(activity.start_time)}
                     </p>
                   </div>
                   <strong>{formatDuration(activity.duration_minutes)}</strong>
-                </article>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </article>
       </section>
-
-      <ReviewPrompts limit={3} compact />
     </>
   )
 }
@@ -212,40 +178,26 @@ export function DashboardPage() {
   return (
     <>
       <PageHeader
+        documentTitle="Dashboard"
         eyebrow="Dashboard"
-        title={`${greeting()}${user?.name ? `, ${user.name.split(' ')[0]}` : ''}.`}
-        subtitle="Everything here is calculated live from your logged sessions. No stored totals, no fake numbers."
+        title={`${greeting()}${user?.name ? `, ${user.name.split(' ')[0]}` : ''}`}
+        subtitle="Where your week stands, worked out live from the sessions you logged."
         actions={
           <Link className="btn-primary" to="/activities">
-            <Sparkles size={16} />
+            <Plus size={16} aria-hidden="true" />
             Log a session
           </Link>
         }
       />
 
-      {dashboardQuery.isLoading ? (
-        <>
-          <div className="skeleton" style={{ height: 200, marginBottom: 18 }} />
-          <div className="skeleton" style={{ height: 120 }} />
-        </>
-      ) : null}
-
-      {dashboardQuery.isError ? (
-        <EmptyState
+      {dashboardQuery.isLoading ? <PageSkeleton /> : null}
+      {dashboardQuery.isError && !dashboardQuery.data ? (
+        <QueryError
           title="Unable to load the dashboard"
-          description={getErrorMessage(dashboardQuery.error)}
-          action={
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => void dashboardQuery.refetch()}
-            >
-              Try again
-            </button>
-          }
+          error={dashboardQuery.error}
+          onRetry={dashboardQuery.refetch}
         />
       ) : null}
-
       {dashboardQuery.data ? <DashboardContent data={dashboardQuery.data} /> : null}
     </>
   )

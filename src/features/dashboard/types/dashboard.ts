@@ -38,6 +38,8 @@ export type MiniChartPoint = {
 }
 
 export type DashboardData = {
+  /** Today in the account's time zone; the browser may be on another date. */
+  local_date: string
   today: TodaySummary
   streak: StreakSummary
   consistency: ConsistencySummary

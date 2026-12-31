@@ -31,7 +31,9 @@ All colours, radii and shadows are CSS custom properties declared on `:root` in 
 | `--gradient` | cyan → orange 135° | primary buttons, active cells, avatar |
 | `--radius` / `--radius-sm` / `--radius-pill` | 14px / 10px / 999px | cards / inputs / buttons & chips |
 
-Chart colours mirror these in `src/core/lib/echartsTheme.ts` (`chartColors`).
+Chart fills are darker (`chartColors` in `src/core/lib/echartsTheme.ts`: study `#06a3c4`, coding `#ea6a1a`): that pair passes the contrast and colour-blindness checks as large areas on `--surface`, the text colours do not.
+
+All app styles sit in `@layer components`, so Tailwind utilities on the landing page win. Do not name a class after a Tailwind utility: `.ring` and `.grid` both caused bugs.
 
 ---
 
@@ -68,7 +70,11 @@ Every page is verified at 390, 820 and 1440 px by the end-to-end script, includi
 | `PageHeader` | consistent page intro |
 | `MetricCard` | icon, label, value, optional hint; `tone` of default/coding/success/warning |
 | `EmptyState` | dashed box with optional title, description and action |
-| `Banner` | status strip in success/warning/danger/info |
+| `Banner` | status strip in warning/danger/info |
+| `useToast` | short feedback, with an optional Undo action |
+| `ConfirmDialog` | only for what cannot be undone |
+| `ChipGroup` | radio group that looks like chips; arrow keys work |
+| `HoursChart` | study and coding time as stacked bars |
 | `EChart` | tree-shaken ECharts wrapper with resize observer |
 
 Feature-specific components live under their feature folder (`ConsistencyCard`, `SessionTimer`, `QuickLogForm`, `GitHubSuggestions`, `ReviewPrompts`, …).
@@ -81,7 +87,7 @@ Feature-specific components live under their feature folder (`ConsistencyCard`, 
 
 # Motion
 
-- `.rise` and `.app-main > *` fade-and-rise on mount (0.4s, staggered 50ms).
+- `.page` fades and rises once per route (0.35s).
 - Timer uses a pulsing live dot; the auth pages have two slowly drifting gradient blobs (pure CSS, no WebGL).
 - `prefers-reduced-motion: reduce` disables all animation and transitions. The landing hero's shader is the only heavy visual and is loaded lazily on `/` only.
 
@@ -93,14 +99,14 @@ Feature-specific components live under their feature folder (`ConsistencyCard`, 
 - Form fields use real `<label>` elements; inline errors are rendered inside the label.
 - Status messages use `role="status"` or `role="alert"`.
 - Charts have `role="img"` with an `aria-label`.
-- Focus rings use `box-shadow: var(--ring)` and are visible on dark surfaces.
+- Focus rings are a 2px cyan outline; form fields use `var(--ring)`.
 - Contrast: body text `#f4f4f5` on `#050507`; muted `#a1a1aa` passes AA on all surfaces.
 
 ---
 
 # Performance
 
-- ECharts is imported from `echarts/core` with only Bar, Line, Pie, Heatmap, Grid, Tooltip, Legend, Calendar and VisualMap registered. Chunk size went from 1,047 KB to 613 KB (343 KB → 206 KB gzipped) and loads only on pages with charts.
+- ECharts is imported from `echarts/core` with only Bar, Grid and Tooltip registered (164 KB gzipped). `EChart` loads it after the page itself. Rankings and the heatmap are plain HTML.
 - `framer-motion` and the shader library are only in the landing chunk.
 - All routes are lazy; the authenticated shell is ~120 KB gzipped.
 

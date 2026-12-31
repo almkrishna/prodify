@@ -1,9 +1,3 @@
-export function formatHours(value: number): string {
-  if (!Number.isFinite(value)) return '0h'
-  const rounded = Math.round(value * 10) / 10
-  return `${rounded % 1 === 0 ? rounded.toFixed(0) : rounded.toFixed(1)}h`
-}
-
 export function formatDuration(totalMinutes: number): string {
   const minutes = Math.max(0, Math.round(totalMinutes))
   const hours = Math.floor(minutes / 60)
@@ -12,6 +6,25 @@ export function formatDuration(totalMinutes: number): string {
   if (hours === 0) return `${remaining}m`
   if (remaining === 0) return `${hours}h`
   return `${hours}h ${remaining}m`
+}
+
+/** The API reports some totals as decimal hours; people read "1h 15m". */
+export function formatHoursAsDuration(hours: number): string {
+  return Number.isFinite(hours) ? formatDuration(hours * 60) : '0m'
+}
+
+/** "1 day", "2 days". */
+export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : plural}`
+}
+
+/** Minutes between two "HH:MM" times on one day; negative when they are out of order. */
+export function minutesBetween(start: string, end: string): number {
+  const toMinutes = (value: string) => {
+    const [hours, minutes] = value.split(':').map(Number)
+    return (hours ?? Number.NaN) * 60 + (minutes ?? Number.NaN)
+  }
+  return toMinutes(end) - toMinutes(start)
 }
 
 export function formatClock(totalSeconds: number): string {
@@ -56,7 +69,12 @@ export function relativeDay(isoDate: string, today = new Date()): string {
   if (diffDays === 0) return 'Today'
   if (diffDays === 1) return 'Yesterday'
   if (diffDays < 7 && diffDays > 0) return `${diffDays} days ago`
-  return formatDateLabel(isoDate)
+  // Without the year, a session from last December looks like it was logged this month.
+  return formatDateLabel(isoDate, {
+    month: 'short',
+    day: 'numeric',
+    ...(target.getFullYear() === base.getFullYear() ? {} : { year: 'numeric' }),
+  })
 }
 
 export function percentChange(current: number, previous: number): number | null {

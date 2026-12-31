@@ -5,7 +5,9 @@ import { Link } from 'react-router-dom'
 import { getErrorMessage } from '../../../core/api/unwrap'
 import { queryKeys } from '../../../core/constants/queryKeys'
 import { EmptyState } from '../../../shared/components/EmptyState'
-import { formatDateLabel } from '../../../shared/lib/format'
+import { SectionHeading } from '../../../shared/components/SectionHeading'
+import { formatDateLabel, pluralize } from '../../../shared/lib/format'
+import { toGitHubDraft } from '../lib/githubDraft'
 import { activityService } from '../services/activityService'
 import type { ActivityDraft, GitHubSuggestion } from '../types/activity'
 
@@ -14,30 +16,18 @@ type GitHubSuggestionsProps = {
   onLog: (draft: ActivityDraft) => void
 }
 
-function toDraft(item: GitHubSuggestion): ActivityDraft {
-  const start = item.first_commit_time ?? '09:00'
-  let end = item.last_commit_time ?? start
-  if (end <= start) {
-    const [hours, minutes] = start.split(':').map(Number)
-    const next = new Date(2000, 0, 1, hours ?? 9, (minutes ?? 0) + 30)
-    end = `${String(next.getHours()).padStart(2, '0')}:${String(next.getMinutes()).padStart(2, '0')}`
-  }
-  return {
-    activity_type: 'Coding',
-    activity_name: item.repository.split('/').pop() ?? item.repository,
-    activity_date: item.activity_date,
-    start_time: start,
-    end_time: end,
-    notes: item.messages.length
-      ? `Commits:\n${item.messages.map((m) => `- ${m}`).join('\n')}`
-      : null,
-    external_ref: item.external_ref,
-    coding: {
-      project_name: item.repository,
-      repository_url: item.repository_url,
-      problems_solved: 0,
-    },
-  }
+function describe(item: GitHubSuggestion): string {
+  const { first_commit_time: first, last_commit_time: last } = item
+  const amount = item.commit_count
+    ? pluralize(item.commit_count, 'commit')
+    : pluralize(item.push_count, 'push', 'pushes')
+  const time = first && last && last !== first ? `${first} to ${last}` : first
+  const day = formatDateLabel(item.activity_date, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  })
+  return [day, amount, time].filter(Boolean).join(' · ')
 }
 
 export function GitHubSuggestions({ githubUsername, onLog }: GitHubSuggestionsProps) {
@@ -51,59 +41,43 @@ export function GitHubSuggestions({ githubUsername, onLog }: GitHubSuggestionsPr
 
   if (!githubUsername) {
     return (
-      <section className="panel">
-        <div className="section-heading">
-          <div>
-            <h2>
-              <GitBranch
-                size={18}
-                style={{ verticalAlign: '-3px', marginRight: 6 }}
-                aria-hidden="true"
-              />
-              Import from GitHub
-            </h2>
-            <p>Turn your public commits into coding sessions you only have to confirm.</p>
-          </div>
-        </div>
-        <EmptyState
-          description="Add your GitHub username in Settings and Prodify will suggest sessions from your recent pushes."
-          action={
-            <Link className="btn-secondary" to="/settings#integrations">
-              Connect GitHub
-            </Link>
-          }
-        />
+      <section className="panel hint-row">
+        <GitBranch size={20} aria-hidden="true" />
+        <p>
+          <strong>Import from GitHub.</strong> Turn your public pushes into coding sessions you only
+          have to confirm.
+        </p>
+        <Link className="btn-secondary btn-sm" to="/settings#integrations">
+          Connect GitHub
+        </Link>
       </section>
     )
   }
 
+  const items = query.data?.items ?? []
+
   return (
     <section className="panel">
-      <div className="section-heading">
-        <div>
-          <h2>
-            <GitBranch
-              size={18}
-              style={{ verticalAlign: '-3px', marginRight: 6 }}
+      <SectionHeading
+        icon={GitBranch}
+        title={`From GitHub · @${githubUsername}`}
+        description={`Public pushes from the last ${query.data?.checked_days ?? 14} days. You confirm the time.`}
+        action={
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            onClick={() => void query.refetch()}
+            disabled={query.isFetching}
+          >
+            <RefreshCw
+              size={14}
+              className={query.isFetching ? 'animate-spin' : ''}
               aria-hidden="true"
             />
-            From GitHub · @{githubUsername}
-          </h2>
-          <p>
-            Public pushes from the last {query.data?.checked_days ?? 14} days. You confirm the time.
-          </p>
-        </div>
-        <button
-          type="button"
-          className="btn-ghost btn-sm"
-          onClick={() => void query.refetch()}
-          disabled={query.isFetching}
-          aria-label="Refresh GitHub suggestions"
-        >
-          <RefreshCw size={14} className={query.isFetching ? 'animate-spin' : ''} />
-          Refresh
-        </button>
-      </div>
+            Refresh
+          </button>
+        }
+      />
 
       {query.isLoading ? <div className="skeleton" style={{ height: 72 }} /> : null}
       {query.isError ? (
@@ -111,48 +85,35 @@ export function GitHubSuggestions({ githubUsername, onLog }: GitHubSuggestionsPr
           description={getErrorMessage(query.error, 'GitHub is unavailable right now.')}
         />
       ) : null}
-      {query.data && query.data.items.length === 0 ? (
+      {query.data && items.length === 0 ? (
         <EmptyState description="Nothing new to import. Every recent push is already logged." />
       ) : null}
 
-      {query.data && query.data.items.length > 0 ? (
-        <div className="gh-list">
-          {query.data.items.map((item) => (
-            <article className="gh-item" key={item.external_ref}>
-              <div>
-                <h4 title={item.repository}>{item.repository}</h4>
-                <p>
-                  {formatDateLabel(item.activity_date, {
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                  })}
-                  {' · '}
-                  {item.commit_count} {item.commit_count === 1 ? 'commit' : 'commits'}
-                  {item.first_commit_time ? ` · ${item.first_commit_time}` : ''}
-                  {item.last_commit_time && item.last_commit_time !== item.first_commit_time
-                    ? ` to ${item.last_commit_time}`
-                    : ''}
-                </p>
-                {item.messages.length ? (
-                  <ul className="gh-messages">
-                    {item.messages.slice(0, 3).map((message) => (
-                      <li key={message}>{message}</li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
-              <button
-                type="button"
-                className="btn-secondary btn-sm"
-                onClick={() => onLog(toDraft(item))}
-              >
-                Log this
-              </button>
-            </article>
-          ))}
-        </div>
-      ) : null}
+      <div className="item-list">
+        {items.map((item) => (
+          <article className="item gh-item" key={item.external_ref}>
+            <div>
+              <h3 title={item.repository}>{item.repository}</h3>
+              <p>{describe(item)}</p>
+              {item.messages.length ? (
+                <ul className="gh-messages">
+                  {item.messages.slice(0, 3).map((message, index) => (
+                    <li key={`${index}-${message}`}>{message}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              aria-label={`Log ${item.repository} on ${item.activity_date}`}
+              onClick={() => onLog(toGitHubDraft(item))}
+            >
+              Log this
+            </button>
+          </article>
+        ))}
+      </div>
     </section>
   )
 }

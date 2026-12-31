@@ -1,16 +1,29 @@
 import { Zap } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { useState } from 'react'
 
+import { ChipGroup } from '../../../shared/components/ChipGroup'
+import { SectionHeading } from '../../../shared/components/SectionHeading'
+import { Suggestions } from '../../../shared/components/Suggestions'
 import { sessionWindow } from '../../../shared/lib/format'
-import type { ActivityDefaults, ActivityPayload, ActivityType } from '../types/activity'
+import { emptyToNull } from '../../../shared/lib/text'
+import { defaultSessionName } from '../../timer/timer'
+import { useSessionFields } from '../hooks/useSessionFields'
+import { useVocabulary } from '../hooks/useVocabulary'
+import type { ActivityDefaults, ActivityPayload } from '../types/activity'
+import { TYPE_OPTIONS } from './typeOptions'
 
-const DURATIONS = [15, 25, 45, 60, 90]
+const DURATIONS = [15, 25, 45, 60, 90].map((minutes) => ({
+  value: minutes,
+  label: `${minutes} min`,
+}))
 
 type QuickLogFormProps = {
   defaults: ActivityDefaults[]
   isSubmitting: boolean
   error: string | null
-  onSubmit: (payload: ActivityPayload) => Promise<void>
+  /** Resolves to whether the session was saved; the caller reports any error. */
+  onSubmit: (payload: ActivityPayload) => Promise<boolean>
   onOpenFullForm: () => void
 }
 
@@ -22,120 +35,82 @@ export function QuickLogForm({
   onSubmit,
   onOpenFullForm,
 }: QuickLogFormProps) {
-  const [activityType, setActivityType] = useState<ActivityType>('Study')
-  const [name, setName] = useState('')
-  const [subject, setSubject] = useState('')
+  const { subjects } = useVocabulary()
+  const session = useSessionFields(defaults)
+  const { activityType, name, subject } = session
   const [takeaway, setTakeaway] = useState('')
   const [duration, setDuration] = useState(25)
-  const [touched, setTouched] = useState(false)
 
-  useEffect(() => {
-    if (touched) return
-    const preset = defaults.find((item) => item.activity_type === activityType)
-    setName(preset?.activity_name ?? '')
-    setSubject(preset?.subject ?? '')
-  }, [activityType, defaults, touched])
-
-  async function handleSubmit(event: React.FormEvent) {
+  async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     const end = new Date()
-    const start = new Date(end.getTime() - duration * 60_000)
-    const trimmed = name.trim()
-    await onSubmit({
+    const isSaved = await onSubmit({
       activity_type: activityType,
-      activity_name: trimmed || (activityType === 'Study' ? 'Study session' : 'Coding session'),
-      subject: subject.trim() || null,
-      takeaway: takeaway.trim() || null,
-      ...sessionWindow(start, end),
+      activity_name: name.trim() || defaultSessionName(activityType),
+      subject: emptyToNull(subject),
+      takeaway: emptyToNull(takeaway),
+      ...sessionWindow(new Date(end.getTime() - duration * 60_000), end),
     })
-    setTakeaway('')
-    setTouched(false)
+    if (isSaved) {
+      setTakeaway('')
+      session.reset()
+    }
   }
 
   return (
-    <form className="form" onSubmit={handleSubmit} aria-label="Quick log">
-      <div className="section-heading" style={{ marginBottom: 0 }}>
-        <div>
-          <h2>
-            <Zap size={18} style={{ verticalAlign: '-3px', marginRight: 6 }} aria-hidden="true" />
-            Quick log
-          </h2>
-          <p>Just finished something? Log it ending now.</p>
-        </div>
-        <button type="button" className="btn-ghost btn-sm" onClick={onOpenFullForm}>
-          Full form
-        </button>
-      </div>
-
-      <div className="chip-row" role="radiogroup" aria-label="Type">
-        {(['Study', 'Coding'] as ActivityType[]).map((type) => (
-          <button
-            key={type}
-            type="button"
-            role="radio"
-            aria-checked={activityType === type}
-            className={`chip chip-${type.toLowerCase()} ${activityType === type ? 'active' : ''}`.trim()}
-            onClick={() => {
-              setActivityType(type)
-              setTouched(false)
-            }}
-          >
-            {type}
+    <form className="form" onSubmit={(event) => void handleSubmit(event)} aria-label="Quick log">
+      <SectionHeading
+        icon={Zap}
+        title="Quick log"
+        description="Just finished something? Log it ending now."
+        action={
+          <button type="button" className="btn-ghost btn-sm" onClick={onOpenFullForm}>
+            Full form
           </button>
-        ))}
-      </div>
+        }
+      />
+
+      <ChipGroup
+        label="Type"
+        options={TYPE_OPTIONS}
+        value={activityType}
+        onChange={session.setActivityType}
+      />
 
       <div className="form-grid">
         <label>
           What did you do?
           <input
-            className="input"
             value={name}
             maxLength={255}
-            onChange={(event) => {
-              setTouched(true)
-              setName(event.target.value)
-            }}
+            onFocus={session.keep}
+            onChange={(event) => session.setName(event.target.value)}
             placeholder={activityType === 'Study' ? 'SQL practice' : 'LeetCode arrays'}
           />
         </label>
         <label>
-          Subject <span className="field-hint">optional</span>
+          Subject (optional)
           <input
-            className="input"
             value={subject}
             maxLength={100}
-            onChange={(event) => {
-              setTouched(true)
-              setSubject(event.target.value)
-            }}
+            list="quick-subjects"
+            onFocus={session.keep}
+            onChange={(event) => session.setSubject(event.target.value)}
             placeholder="SQL"
           />
+          <Suggestions id="quick-subjects" values={subjects} />
         </label>
       </div>
 
       <div className="field">
         Duration
-        <div className="quick-log-durations" role="radiogroup" aria-label="Duration">
-          {DURATIONS.map((minutes) => (
-            <button
-              key={minutes}
-              type="button"
-              role="radio"
-              aria-checked={duration === minutes}
-              className={`chip ${duration === minutes ? 'active' : ''}`.trim()}
-              onClick={() => setDuration(minutes)}
-            >
-              {minutes} min
-            </button>
-          ))}
-        </div>
+        <ChipGroup label="Duration" options={DURATIONS} value={duration} onChange={setDuration} />
       </div>
 
       <label>
-        One thing you learned <span className="field-hint">optional, used for recall checks</span>
+        One thing you learned
+        <span className="field-hint">Optional. Prodify asks you about it later.</span>
         <input
-          className="input"
           value={takeaway}
           maxLength={500}
           onChange={(event) => setTakeaway(event.target.value)}
@@ -151,7 +126,7 @@ export function QuickLogForm({
 
       <div className="form-actions">
         <button type="submit" className="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? 'Logging...' : `Log ${duration} minutes`}
+          {isSubmitting ? 'Logging…' : `Log ${duration} minutes`}
         </button>
       </div>
     </form>

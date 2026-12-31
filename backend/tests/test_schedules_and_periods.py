@@ -47,8 +47,10 @@ def _next(answers: list[tuple[int, int, int]], today: int) -> ScheduledCheck | N
         ([], 18, (7, 7)),
         ([], 22, (30, 30)),
         ([], 45, None),
-        # A late answer never schedules the next check in the past.
-        ([(3, REMEMBERED, 12)], 12, (7, 12)),
+        # After a late answer the full gap between two stages still applies.
+        ([(3, REMEMBERED, 12)], 12, (7, 16)),
+        ([(3, REMEMBERED, 12), (7, REMEMBERED, 20)], 20, (30, 43)),
+        ([(3, REMEMBERED, 12), (7, REMEMBERED, 20)], 57, (30, 43)),
     ],
 )
 def test_recall_ladder(

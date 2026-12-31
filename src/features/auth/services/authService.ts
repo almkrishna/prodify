@@ -5,9 +5,11 @@ import type { AuthSession, LoginInput, RegisterInput, User } from '../types/auth
 
 type BackendAuthSession = {
   access_token: string
-  token_type: string
-  expires_in: number
   user: User
+}
+
+function toSession(data: BackendAuthSession): AuthSession {
+  return { accessToken: data.access_token, user: data.user }
 }
 
 export const authService = {
@@ -18,14 +20,13 @@ export const authService = {
 
   async login(payload: LoginInput): Promise<AuthSession> {
     const response = await httpClient.post<ApiResponse<BackendAuthSession>>('/auth/login', payload)
-    const data = unwrapResponse(response.data)
+    return toSession(unwrapResponse(response.data))
+  },
 
-    return {
-      accessToken: data.access_token,
-      tokenType: data.token_type,
-      expiresIn: data.expires_in,
-      user: data.user,
-    }
+  /** Swaps a still-valid token for a fresh one, so active users stay signed in. */
+  async refresh(): Promise<AuthSession> {
+    const response = await httpClient.post<ApiResponse<BackendAuthSession>>('/auth/refresh')
+    return toSession(unwrapResponse(response.data))
   },
 
   async getCurrentUser(): Promise<User> {

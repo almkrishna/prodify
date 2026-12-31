@@ -1,15 +1,15 @@
 import type { ReactNode } from 'react'
 
 type BannerProps = {
-  tone?: 'success' | 'warning' | 'danger' | 'info'
+  tone?: 'warning' | 'danger' | 'info'
   title: ReactNode
   description?: ReactNode
   action?: ReactNode
 }
 
-export function Banner({ tone = 'success', title, description, action }: BannerProps) {
+export function Banner({ tone = 'info', title, description, action }: BannerProps) {
   return (
-    <div className={`banner ${tone === 'success' ? '' : tone}`.trim()} role="status">
+    <div className={`banner ${tone}`} role="status">
       <div>
         <strong>{title}</strong>
         {description ? <p>{description}</p> : null}

@@ -1,13 +1,20 @@
 import type { ReactNode } from 'react'
+import { useEffect } from 'react'
 
 type PageHeaderProps = {
+  /** Browser tab title. */
+  documentTitle: string
   eyebrow: string
   title: ReactNode
   subtitle?: ReactNode
   actions?: ReactNode
 }
 
-export function PageHeader({ eyebrow, title, subtitle, actions }: PageHeaderProps) {
+export function PageHeader({ documentTitle, eyebrow, title, subtitle, actions }: PageHeaderProps) {
+  useEffect(() => {
+    document.title = `${documentTitle} · Prodify`
+  }, [documentTitle])
+
   return (
     <header className="page-header">
       <div>

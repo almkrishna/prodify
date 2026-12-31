@@ -1,25 +1,63 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm } from 'react-hook-form'
+import { useState } from 'react'
+import { useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
 
-import { sessionWindow, toIsoDate } from '../../../shared/lib/format'
-import type { Activity, ActivityDraft, ActivityPayload } from '../types/activity'
+import { Suggestions } from '../../../shared/components/Suggestions'
+import {
+  formatDuration,
+  minutesBetween,
+  sessionWindow,
+  toIsoDate,
+} from '../../../shared/lib/format'
+import { emptyToNull } from '../../../shared/lib/text'
+import { useVocabulary } from '../hooks/useVocabulary'
+import type {
+  Activity,
+  ActivityDraft,
+  ActivityPayload,
+  CodingDetailsPayload,
+} from '../types/activity'
 
-const activitySchema = z.object({
-  activity_type: z.enum(['Study', 'Coding']),
-  activity_name: z.string().trim().min(2, 'Activity name must contain at least 2 characters.'),
-  subject: z.string().trim().max(100).optional(),
-  topic: z.string().trim().max(255).optional(),
-  notes: z.string().trim().max(5000).optional(),
-  takeaway: z.string().trim().max(500, 'Keep the takeaway under 500 characters.').optional(),
-  activity_date: z.string().min(1, 'Date is required.'),
-  start_time: z.string().min(1, 'Start time is required.'),
-  end_time: z.string().min(1, 'End time is required.'),
-  difficulty: z.string().optional(),
-  focus_rating: z.string().optional(),
-})
+const RATINGS = [1, 2, 3, 4, 5]
+
+const activitySchema = z
+  .object({
+    activity_type: z.enum(['Study', 'Coding']),
+    activity_name: z
+      .string()
+      .trim()
+      .min(2, 'Activity name must contain at least 2 characters.')
+      .max(255),
+    subject: z.string().max(100),
+    topic: z.string().max(255),
+    notes: z.string().max(5000, 'Keep the notes under 5000 characters.'),
+    takeaway: z.string().max(500, 'Keep the takeaway under 500 characters.'),
+    activity_date: z.string().min(1, 'Date is required.'),
+    start_time: z.string().min(1, 'Start time is required.'),
+    end_time: z.string().min(1, 'End time is required.'),
+    difficulty: z.string(),
+    focus_rating: z.string(),
+    language: z.string().max(100),
+    platform: z.string().max(100),
+    problems_solved: z
+      .number('Enter a number, 0 if none.')
+      .int('Enter a whole number.')
+      .min(0, 'Enter 0 or more.')
+      .max(1000, 'Enter 1000 or fewer.'),
+  })
+  .refine((data) => !(minutesBetween(data.start_time, data.end_time) <= 0), {
+    path: ['end_time'],
+    message: 'End time must be after the start time.',
+  })
 
 type ActivityFormInput = z.infer<typeof activitySchema>
+
+export type ActivityFormResult = {
+  payload: ActivityPayload
+  /** Null when there is nothing to store about the coding side of the session. */
+  coding: CodingDetailsPayload | null
+}
 
 type ActivityFormProps = {
   activity?: Activity | null
@@ -27,22 +65,48 @@ type ActivityFormProps = {
   error: string | null
   isSubmitting: boolean
   onCancel: () => void
-  onSubmit: (payload: ActivityPayload) => Promise<void>
+  onSubmit: (result: ActivityFormResult) => void
 }
 
-function toOptionalText(value: string | undefined) {
-  const normalized = value?.trim() ?? ''
-  return normalized ? normalized : null
-}
-
-function toOptionalRating(value: string | undefined) {
-  return value ? Number(value) : null
-}
-
-function defaultTimes() {
+function initialValues(activity?: Activity | null, draft?: ActivityDraft | null) {
   const now = new Date()
-  const window = sessionWindow(new Date(now.getTime() - 60 * 60_000), now)
-  return { date: window.activity_date, start: window.start_time, end: window.end_time }
+  const lastHour = sessionWindow(new Date(now.getTime() - 60 * 60_000), now)
+  const source = activity ?? draft
+  const coding = activity?.coding_details ?? draft?.coding
+
+  return {
+    activity_type: source?.activity_type ?? 'Study',
+    activity_name: source?.activity_name ?? '',
+    subject: source?.subject ?? '',
+    topic: source?.topic ?? '',
+    notes: source?.notes ?? '',
+    takeaway: source?.takeaway ?? '',
+    activity_date: source?.activity_date ?? lastHour.activity_date,
+    start_time: (source?.start_time ?? lastHour.start_time).slice(0, 5),
+    end_time: (source?.end_time ?? lastHour.end_time).slice(0, 5),
+    difficulty: source?.difficulty ? String(source.difficulty) : '',
+    focus_rating: source?.focus_rating ? String(source.focus_rating) : '',
+    language: coding?.language ?? '',
+    platform: coding?.platform ?? '',
+    problems_solved: coding?.problems_solved ?? 0,
+  } satisfies ActivityFormInput
+}
+
+function toCodingDetails(
+  data: ActivityFormInput,
+  existing: Partial<CodingDetailsPayload> | null | undefined,
+): CodingDetailsPayload | null {
+  if (data.activity_type !== 'Coding') return null
+  const details = {
+    project_name: existing?.project_name ?? null,
+    problem_name: existing?.problem_name ?? null,
+    repository_url: existing?.repository_url ?? null,
+    language: emptyToNull(data.language),
+    platform: emptyToNull(data.platform),
+    problems_solved: data.problems_solved,
+  }
+  const isEmpty = Object.values(details).every((value) => !value)
+  return isEmpty && !existing ? null : details
 }
 
 export function ActivityForm({
@@ -53,49 +117,45 @@ export function ActivityForm({
   onCancel,
   onSubmit,
 }: ActivityFormProps) {
-  const times = defaultTimes()
+  const vocabulary = useVocabulary()
+  const [today] = useState(() => toIsoDate(new Date()))
   const {
     register,
     handleSubmit,
-    watch,
+    control,
     formState: { errors },
   } = useForm<ActivityFormInput>({
     resolver: zodResolver(activitySchema),
-    defaultValues: {
-      activity_type: activity?.activity_type ?? draft?.activity_type ?? 'Study',
-      activity_name: activity?.activity_name ?? draft?.activity_name ?? '',
-      subject: activity?.subject ?? draft?.subject ?? '',
-      topic: activity?.topic ?? draft?.topic ?? '',
-      notes: activity?.notes ?? draft?.notes ?? '',
-      takeaway: activity?.takeaway ?? draft?.takeaway ?? '',
-      activity_date: activity?.activity_date ?? draft?.activity_date ?? times.date,
-      start_time: activity?.start_time?.slice(0, 5) ?? draft?.start_time ?? times.start,
-      end_time: activity?.end_time?.slice(0, 5) ?? draft?.end_time ?? times.end,
-      difficulty: activity?.difficulty ? String(activity.difficulty) : '',
-      focus_rating: activity?.focus_rating ? String(activity.focus_rating) : '',
-    },
+    defaultValues: initialValues(activity, draft),
   })
-  const takeawayLength = watch('takeaway')?.length ?? 0
+  const [type, startTime, endTime, takeaway] = useWatch({
+    control,
+    name: ['activity_type', 'start_time', 'end_time', 'takeaway'],
+  })
+  const minutes = minutesBetween(startTime, endTime)
 
-  async function processSubmit(data: ActivityFormInput) {
-    await onSubmit({
-      activity_type: data.activity_type,
-      activity_name: data.activity_name.trim(),
-      subject: toOptionalText(data.subject),
-      topic: toOptionalText(data.topic),
-      notes: toOptionalText(data.notes),
-      takeaway: toOptionalText(data.takeaway),
-      activity_date: data.activity_date,
-      start_time: data.start_time,
-      end_time: data.end_time,
-      difficulty: toOptionalRating(data.difficulty),
-      focus_rating: toOptionalRating(data.focus_rating),
-      external_ref: activity ? undefined : (draft?.external_ref ?? undefined),
+  function submit(data: ActivityFormInput) {
+    onSubmit({
+      payload: {
+        activity_type: data.activity_type,
+        activity_name: data.activity_name,
+        subject: emptyToNull(data.subject),
+        topic: emptyToNull(data.topic),
+        notes: emptyToNull(data.notes),
+        takeaway: emptyToNull(data.takeaway),
+        activity_date: data.activity_date,
+        start_time: data.start_time,
+        end_time: data.end_time,
+        difficulty: data.difficulty ? Number(data.difficulty) : null,
+        focus_rating: data.focus_rating ? Number(data.focus_rating) : null,
+        ...(activity ? {} : { external_ref: draft?.external_ref }),
+      },
+      coding: toCodingDetails(data, activity ? activity.coding_details : draft?.coding),
     })
   }
 
   return (
-    <form className="form" onSubmit={handleSubmit(processSubmit)} noValidate>
+    <form className="form" onSubmit={handleSubmit(submit)} noValidate>
       <div className="form-grid">
         <label>
           Type
@@ -107,7 +167,13 @@ export function ActivityForm({
 
         <label>
           Activity name
-          <input {...register('activity_name')} type="text" placeholder="SQL practice" />
+          <input
+            {...register('activity_name')}
+            type="text"
+            maxLength={255}
+            placeholder="SQL practice"
+            aria-invalid={Boolean(errors.activity_name)}
+          />
           {errors.activity_name ? (
             <span className="inline-error">{errors.activity_name.message}</span>
           ) : null}
@@ -117,7 +183,12 @@ export function ActivityForm({
       <div className="form-grid form-grid-3">
         <label>
           Date
-          <input {...register('activity_date')} type="date" max={toIsoDate(new Date())} />
+          <input
+            {...register('activity_date')}
+            type="date"
+            max={today}
+            aria-invalid={Boolean(errors.activity_date)}
+          />
           {errors.activity_date ? (
             <span className="inline-error">{errors.activity_date.message}</span>
           ) : null}
@@ -125,7 +196,11 @@ export function ActivityForm({
 
         <label>
           Start time
-          <input {...register('start_time')} type="time" />
+          <input
+            {...register('start_time')}
+            type="time"
+            aria-invalid={Boolean(errors.start_time)}
+          />
           {errors.start_time ? (
             <span className="inline-error">{errors.start_time.message}</span>
           ) : null}
@@ -133,56 +208,112 @@ export function ActivityForm({
 
         <label>
           End time
-          <input {...register('end_time')} type="time" />
-          {errors.end_time ? <span className="inline-error">{errors.end_time.message}</span> : null}
+          <input {...register('end_time')} type="time" aria-invalid={Boolean(errors.end_time)} />
+          {errors.end_time ? (
+            <span className="inline-error">{errors.end_time.message}</span>
+          ) : minutes > 0 ? (
+            <span className="field-hint">{formatDuration(minutes)} in total</span>
+          ) : null}
         </label>
       </div>
 
       <div className="form-grid">
         <label>
-          Subject <span className="field-hint">optional</span>
-          <input {...register('subject')} type="text" placeholder="SQL" />
+          Subject (optional)
+          <input
+            {...register('subject')}
+            type="text"
+            maxLength={100}
+            list="form-subjects"
+            placeholder="SQL"
+          />
+          <Suggestions id="form-subjects" values={vocabulary.subjects} />
         </label>
 
         <label>
-          Topic <span className="field-hint">optional</span>
-          <input {...register('topic')} type="text" placeholder="Window functions" />
+          Topic (optional)
+          <input
+            {...register('topic')}
+            type="text"
+            maxLength={255}
+            placeholder="Window functions"
+          />
         </label>
       </div>
 
-      <label className="takeaway-box">
-        What did you learn?{' '}
-        <span className="field-hint">one line, Prodify will quiz you later</span>
+      {type === 'Coding' ? (
+        <div className="form-grid form-grid-3">
+          <label>
+            Language (optional)
+            <input
+              {...register('language')}
+              type="text"
+              maxLength={100}
+              list="form-languages"
+              placeholder="Python"
+            />
+            <Suggestions id="form-languages" values={vocabulary.languages} />
+          </label>
+          <label>
+            Platform (optional)
+            <input
+              {...register('platform')}
+              type="text"
+              maxLength={100}
+              list="form-platforms"
+              placeholder="LeetCode"
+            />
+            <Suggestions id="form-platforms" values={vocabulary.platforms} />
+          </label>
+          <label>
+            Problems solved
+            <input
+              {...register('problems_solved', { valueAsNumber: true })}
+              type="number"
+              min="0"
+              max="1000"
+              aria-invalid={Boolean(errors.problems_solved)}
+            />
+            {errors.problems_solved ? (
+              <span className="inline-error">{errors.problems_solved.message}</span>
+            ) : null}
+          </label>
+        </div>
+      ) : null}
+
+      <label>
+        What did you learn?
+        <span className="field-hint">
+          One line. Prodify asks you about it after 3, 7 and 30 days. {takeaway.length}/500
+        </span>
         <input
           {...register('takeaway')}
           type="text"
           maxLength={500}
           placeholder="e.g. RANK leaves gaps, DENSE_RANK does not"
         />
-        <span className="counter">{takeawayLength}/500</span>
-        {errors.takeaway ? <span className="inline-error">{errors.takeaway.message}</span> : null}
       </label>
 
-      <div className="form-grid">
+      <div className="form-grid keep-2">
         <label>
-          Difficulty <span className="field-hint">optional</span>
+          Difficulty (optional)
           <select {...register('difficulty')}>
             <option value="">Not rated</option>
-            {[1, 2, 3, 4, 5].map((rating) => (
+            {RATINGS.map((rating) => (
               <option key={rating} value={rating}>
-                {rating} / 5
+                {rating} of 5
               </option>
             ))}
           </select>
         </label>
 
         <label>
-          Focus <span className="field-hint">optional</span>
+          Focus (optional)
           <select {...register('focus_rating')}>
             <option value="">Not rated</option>
-            {[1, 2, 3, 4, 5].map((rating) => (
+            {RATINGS.map((rating) => (
               <option key={rating} value={rating}>
-                {rating} / 5
+                {rating} of 5
               </option>
             ))}
           </select>
@@ -190,9 +321,10 @@ export function ActivityForm({
       </div>
 
       <label>
-        Notes <span className="field-hint">optional</span>
+        Notes (optional)
         <textarea
           {...register('notes')}
+          maxLength={5000}
           placeholder="Anything worth remembering about this session"
           rows={3}
         />
@@ -209,7 +341,7 @@ export function ActivityForm({
           Cancel
         </button>
         <button type="submit" className="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? 'Saving...' : activity ? 'Update activity' : 'Save activity'}
+          {isSubmitting ? 'Saving…' : activity ? 'Update activity' : 'Save activity'}
         </button>
       </div>
     </form>

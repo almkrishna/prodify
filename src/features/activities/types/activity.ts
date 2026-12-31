@@ -66,6 +66,13 @@ export type ActivityDefaults = {
   platform: string | null
 }
 
+/** Values used before, most used first; offered as autocomplete. */
+export type ActivityVocabulary = {
+  subjects: string[]
+  languages: string[]
+  platforms: string[]
+}
+
 export type ActivityList = {
   items: Activity[]
   page: number
@@ -93,6 +100,8 @@ export type GitHubSuggestion = {
   repository: string
   repository_url: string
   activity_date: string
+  push_count: number
+  /** 0 when GitHub leaves the commits out of the event. */
   commit_count: number
   messages: string[]
   first_commit_time: string | null

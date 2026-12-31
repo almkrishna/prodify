@@ -95,18 +95,20 @@ Students report that retention is the real problem and that nothing closes the l
 ## Data
 
 - `activities.takeaway` — up to 500 characters, optional, offered in the quick log and full form.
-- `activity_reviews` — one row per (activity, stage) when the user answers a check: `stage_days` ∈ {3, 7, 30}, `recall_rating` ∈ {1 forgot, 2 partly, 3 remembered}, `reviewed_at`.
+- `activity_reviews` — one row per answer: `stage_days` ∈ {3, 7, 30}, `recall_rating` ∈ {1 forgot, 2 partly, 3 remembered}, `reviewed_at`.
 
 ## Scheduling
 
 `GET /review/prompts` lists due checks:
 
-- A check for stage *s* is due when `activity_date + s <= today` and no review row exists for that stage.
-- Only the earliest unreviewed stage per activity is shown at a time (3 → 7 → 30).
-- A stage more than 14 days overdue is skipped so old sessions do not pile up.
+- The ladder is 3, 7 and 30 days after the session; one check per activity at a time.
+- **Remembered** moves to the next stage. After a late answer the full gap between two stages still applies, so a question never comes straight back.
+- **Partly** repeats the same stage, at most a week later.
+- **Forgot** starts the ladder again from the day of the answer.
+- A check nobody answered for 14 days is dropped in favour of the next stage, so old sessions do not pile up.
 - Results are sorted by due date; the response includes `total_due` and at most 8 items.
 
-`POST /review/prompts` records an answer; duplicates for the same stage return `409`. Activities without a takeaway cannot be reviewed (`404`).
+`POST /review/prompts` records an answer; answering a check that is not due returns `409`. Activities without a takeaway cannot be reviewed (`404`).
 
 ## UI
 

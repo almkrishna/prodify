@@ -2,16 +2,36 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Prodify – Personal Productivity Intelligence Platform</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Prodify: Personal Productivity Intelligence Platform</title>
     <meta
       name="description"
       content="Track your daily learning, analyze your progress, and improve consistently with Prodify."
     />
+    <meta name="theme-color" content="#050507" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Prodify" />
+    <meta property="og:title" content="Prodify: Track. Analyze. Improve." />
+    <meta
+      property="og:description"
+      content="A weekly target you can keep, analytics from your real sessions, and recall checks that make the learning stick."
+    />
+    <meta name="twitter:card" content="summary" />
+    <!-- Painted before the app loads, so a dark app does not flash white. -->
+    <style>
+      html {
+        background: #050507;
+        color-scheme: dark;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>Prodify needs JavaScript to run.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

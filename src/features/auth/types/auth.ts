@@ -24,7 +24,5 @@ export type RegisterInput = {
 
 export type AuthSession = {
   accessToken: string
-  tokenType: string
-  expiresIn: number
   user: User
 }

@@ -6,53 +6,60 @@ import {
   Code2,
   Focus,
   Lightbulb,
+  type LucideIcon,
   Rocket,
   TrendingUp,
 } from 'lucide-react'
-import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
-import { getErrorMessage } from '../../../core/api/unwrap'
 import { queryKeys } from '../../../core/constants/queryKeys'
 import { EmptyState } from '../../../shared/components/EmptyState'
 import { PageHeader } from '../../../shared/components/PageHeader'
-import { formatDateLabel, formatHours, percentChange } from '../../../shared/lib/format'
+import { PageSkeleton } from '../../../shared/components/PageSkeleton'
+import { QueryError } from '../../../shared/components/QueryError'
+import { SectionHeading } from '../../../shared/components/SectionHeading'
+import {
+  formatDateLabel,
+  formatHoursAsDuration,
+  percentChange,
+  pluralize,
+} from '../../../shared/lib/format'
 import { ReviewPrompts } from '../components/ReviewPrompts'
 import { reviewService } from '../services/reviewService'
 import type { PeriodStats, Suggestion, WeeklyReview } from '../types/review'
 
-const KIND_ICON: Record<string, { icon: ReactNode; tone: string }> = {
-  consistency: { icon: <CalendarCheck size={18} />, tone: '' },
-  trend: { icon: <TrendingUp size={18} />, tone: 'success' },
-  practice: { icon: <Code2 size={18} />, tone: 'coding' },
-  rhythm: { icon: <AlarmClock size={18} />, tone: 'warning' },
-  focus: { icon: <Focus size={18} />, tone: 'warning' },
-  timing: { icon: <AlarmClock size={18} />, tone: '' },
-  retention: { icon: <Lightbulb size={18} />, tone: '' },
-  detail: { icon: <BookOpen size={18} />, tone: 'coding' },
-  start: { icon: <Rocket size={18} />, tone: 'success' },
+const KIND_META: Record<string, { icon: LucideIcon; tone: string }> = {
+  consistency: { icon: CalendarCheck, tone: '' },
+  trend: { icon: TrendingUp, tone: 'success' },
+  practice: { icon: Code2, tone: 'coding' },
+  rhythm: { icon: AlarmClock, tone: 'warning' },
+  focus: { icon: Focus, tone: 'warning' },
+  timing: { icon: AlarmClock, tone: '' },
+  retention: { icon: Lightbulb, tone: '' },
+  detail: { icon: BookOpen, tone: 'coding' },
+  start: { icon: Rocket, tone: 'success' },
 }
 
-function Delta({
-  current,
-  previous,
-  suffix = '',
-}: {
-  current: number
-  previous: number
-  suffix?: string
-}) {
+type NumericStat =
+  'total_hours' | 'study_hours' | 'coding_hours' | 'days_active' | 'sessions' | 'problems_solved'
+
+const STATS: { key: NumericStat; label: string; isHours?: boolean }[] = [
+  { key: 'total_hours', label: 'Total time', isHours: true },
+  { key: 'study_hours', label: 'Study', isHours: true },
+  { key: 'coding_hours', label: 'Coding', isHours: true },
+  { key: 'days_active', label: 'Active days' },
+  { key: 'sessions', label: 'Sessions' },
+  { key: 'problems_solved', label: 'Problems solved' },
+]
+
+function Delta({ current, previous }: { current: number; previous: number }) {
   const change = percentChange(current, previous)
-  if (change === null) {
-    return <span className="delta up">new</span>
-  }
-  if (change === 0) {
-    return <span className="delta flat">same as last week{suffix}</span>
-  }
+  if (change === null) return <span className="delta up">None at this point last week</span>
+  if (change === 0) return <span className="delta">Same as last week</span>
   return (
     <span className={`delta ${change > 0 ? 'up' : 'down'}`}>
-      {change > 0 ? '+' : ''}
-      {change}% vs last week{suffix}
+      {change > 0 ? '+' : '−'}
+      {Math.abs(change)}% on last week
     </span>
   )
 }
@@ -60,45 +67,24 @@ function Delta({
 function Comparison({ current, previous }: { current: PeriodStats; previous: PeriodStats }) {
   return (
     <div className="compare-grid">
-      <div className="compare-item">
-        <span>Total hours</span>
-        <strong>{formatHours(current.total_hours)}</strong>
-        <Delta current={current.total_hours} previous={previous.total_hours} />
-      </div>
-      <div className="compare-item">
-        <span>Study</span>
-        <strong style={{ color: 'var(--study)' }}>{formatHours(current.study_hours)}</strong>
-        <Delta current={current.study_hours} previous={previous.study_hours} />
-      </div>
-      <div className="compare-item">
-        <span>Coding</span>
-        <strong style={{ color: 'var(--coding)' }}>{formatHours(current.coding_hours)}</strong>
-        <Delta current={current.coding_hours} previous={previous.coding_hours} />
-      </div>
-      <div className="compare-item">
-        <span>Active days</span>
-        <strong>{current.days_active}</strong>
-        <Delta current={current.days_active} previous={previous.days_active} />
-      </div>
-      <div className="compare-item">
-        <span>Sessions</span>
-        <strong>{current.sessions}</strong>
-        <Delta current={current.sessions} previous={previous.sessions} />
-      </div>
-      <div className="compare-item">
-        <span>Problems solved</span>
-        <strong>{current.problems_solved}</strong>
-        <Delta current={current.problems_solved} previous={previous.problems_solved} />
-      </div>
+      {STATS.map(({ key, label, isHours }) => (
+        <div className="item compare-item" key={key}>
+          <span>{label}</span>
+          <strong>{isHours ? formatHoursAsDuration(current[key]) : current[key]}</strong>
+          <Delta current={current[key]} previous={previous[key]} />
+        </div>
+      ))}
     </div>
   )
 }
 
 function SuggestionCard({ suggestion }: { suggestion: Suggestion }) {
-  const meta = KIND_ICON[suggestion.kind] ?? KIND_ICON.consistency
+  const { icon: Icon, tone } = KIND_META[suggestion.kind] ?? { icon: Lightbulb, tone: '' }
   return (
-    <article className="suggestion">
-      <div className={`suggestion-icon ${meta.tone}`.trim()}>{meta.icon}</div>
+    <article className="item suggestion">
+      <div className={`metric-icon large ${tone}`.trim()}>
+        <Icon size={18} aria-hidden="true" />
+      </div>
       <div>
         <h3>{suggestion.title}</h3>
         <p>{suggestion.description}</p>
@@ -112,42 +98,45 @@ function SuggestionCard({ suggestion }: { suggestion: Suggestion }) {
   )
 }
 
+function weekSummary(review: WeeklyReview): string {
+  const { top_subject: subject, average_focus: focus } = review.current
+  const today = formatDateLabel(review.generated_for, { weekday: 'long' })
+  return [
+    `Compared with last week up to ${today}.`,
+    subject ? `Most time went to ${subject}.` : '',
+    focus ? `Average focus ${focus} of 5.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
 function ReviewContent({ review }: { review: WeeklyReview }) {
   return (
     <>
       <section className="panel">
-        <div className="section-heading">
-          <div>
-            <h2>
-              Week of {formatDateLabel(review.current.start_date)} to{' '}
-              {formatDateLabel(review.current.end_date)}
-            </h2>
-            <p>
-              Compared with the previous week.
-              {review.current.top_subject
-                ? ` Most time went to ${review.current.top_subject}.`
-                : ''}
-              {review.current.average_focus
-                ? ` Average focus ${review.current.average_focus}/5.`
-                : ''}
-            </p>
-          </div>
-          <span className="badge badge-success">{review.weeks_streak} weeks on target</span>
-        </div>
-        <Comparison current={review.current} previous={review.previous} />
+        <SectionHeading
+          title={`${formatDateLabel(review.current.start_date)} to ${formatDateLabel(review.current.end_date)}`}
+          description={weekSummary(review)}
+          action={
+            review.weeks_streak > 0 ? (
+              <span className="pill success">
+                {pluralize(review.weeks_streak, 'week')} on target
+              </span>
+            ) : undefined
+          }
+        />
+        <Comparison current={review.current} previous={review.previous_to_date} />
       </section>
 
       <section className="panel">
-        <div className="section-heading">
-          <div>
-            <h2>What to do next</h2>
-            <p>Generated from your own data. No generic advice.</p>
-          </div>
-        </div>
+        <SectionHeading
+          title="What to do next"
+          description="Based only on what you logged in the last 30 days."
+        />
         {review.suggestions.length === 0 ? (
           <EmptyState description="Nothing to suggest yet. Log a few sessions first." />
         ) : (
-          <div className="suggestion-list">
+          <div className="item-list">
             {review.suggestions.map((suggestion) => (
               <SuggestionCard
                 key={`${suggestion.kind}-${suggestion.title}`}
@@ -161,32 +150,26 @@ function ReviewContent({ review }: { review: WeeklyReview }) {
       <ReviewPrompts />
 
       <section className="panel">
-        <div className="section-heading">
-          <div>
-            <h2>This week's takeaways</h2>
-            <p>One line per session. Read them back; it is the cheapest review there is.</p>
-          </div>
-        </div>
+        <SectionHeading title="This week's takeaways" description="Read them back once." />
         {review.takeaways.length === 0 ? (
-          <EmptyState description="No takeaways written this week. Add one when you log a session." />
+          <EmptyState description="No takeaways this week. Add one when you log a session." />
         ) : (
-          <div className="takeaway-list">
+          <ul className="takeaway-list">
             {review.takeaways.map((item) => (
-              <article className="takeaway-item" key={item.activity_id}>
-                <span>
-                  {formatDateLabel(item.activity_date, {
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                  })}
-                  {' · '}
-                  {item.activity_name}
-                  {item.subject ? ` · ${item.subject}` : ''}
-                </span>
+              <li key={item.activity_id}>
                 <strong>{item.takeaway}</strong>
-              </article>
+                <span>
+                  {[
+                    formatDateLabel(item.activity_date, { weekday: 'long' }),
+                    item.activity_name,
+                    item.subject,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </section>
     </>
@@ -202,34 +185,20 @@ export function ReviewPage() {
   return (
     <>
       <PageHeader
+        documentTitle="Weekly review"
         eyebrow="Improve"
         title="Weekly review"
-        subtitle="The third step of Track, Analyze, Improve. What happened, what changed, and the one or two things worth doing about it."
+        subtitle="What happened, what changed, and the one or two things worth doing about it."
       />
 
-      {reviewQuery.isLoading ? (
-        <>
-          <div className="skeleton" style={{ height: 160, marginBottom: 18 }} />
-          <div className="skeleton" style={{ height: 200 }} />
-        </>
-      ) : null}
-
-      {reviewQuery.isError ? (
-        <EmptyState
+      {reviewQuery.isLoading ? <PageSkeleton /> : null}
+      {reviewQuery.isError && !reviewQuery.data ? (
+        <QueryError
           title="Unable to load the review"
-          description={getErrorMessage(reviewQuery.error)}
-          action={
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => void reviewQuery.refetch()}
-            >
-              Try again
-            </button>
-          }
+          error={reviewQuery.error}
+          onRetry={reviewQuery.refetch}
         />
       ) : null}
-
       {reviewQuery.data ? <ReviewContent review={reviewQuery.data} /> : null}
     </>
   )

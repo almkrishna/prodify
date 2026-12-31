@@ -34,6 +34,8 @@ export type WeeklyReview = {
   generated_for: string
   current: PeriodStats
   previous: PeriodStats
+  /** Last week up to the same weekday, which is the fair comparison mid-week. */
+  previous_to_date: PeriodStats
   consistency_status: ConsistencyStatus
   target_days: number
   weeks_streak: number
@@ -58,6 +60,8 @@ export type ReviewPrompt = {
 export type ReviewPrompts = {
   items: ReviewPrompt[]
   total_due: number
+  /** When the next check comes up; null when none is planned. */
+  next_due_date: string | null
 }
 
 export type RecordReviewPayload = {

@@ -1,10 +1,16 @@
+import { useEffect } from 'react'
 import { Navigate } from 'react-router-dom'
 
 import { useAuth } from '../../auth/context/useAuth'
+import { LandingSections } from '../components/LandingSections'
 import { ShaderHero } from '../components/ShaderHero'
 
 export function LandingPage() {
   const { isAuthenticated, isInitializing } = useAuth()
+
+  useEffect(() => {
+    document.title = 'Prodify: Personal Productivity Intelligence Platform'
+  }, [])
 
   if (isInitializing) {
     return <div className="min-h-screen bg-black" aria-busy="true" />
@@ -14,5 +20,10 @@ export function LandingPage() {
     return <Navigate to="/dashboard" replace />
   }
 
-  return <ShaderHero />
+  return (
+    <main>
+      <ShaderHero />
+      <LandingSections />
+    </main>
+  )
 }

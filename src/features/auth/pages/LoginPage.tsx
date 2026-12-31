@@ -1,111 +1,92 @@
+import { zodResolver } from '@hookform/resolvers/zod'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import { z } from 'zod'
 
 import { getErrorMessage } from '../../../core/api/unwrap'
-import { Logo } from '../../../shared/components/Logo'
+import { PasswordInput } from '../../../shared/components/PasswordInput'
+import { AuthCard } from '../components/AuthCard'
 import { useAuth } from '../context/useAuth'
 import type { LoginInput } from '../types/auth'
 
 const loginSchema = z.object({
   email: z.email('Enter a valid email address.'),
-  password: z
-    .string()
-    .min(1, 'Password is required.')
-    .max(72, 'Password must contain 72 characters or fewer.'),
+  password: z.string().min(1, 'Password is required.').max(72, 'That password is too long.'),
 })
 
-type LocationState = {
-  from?: {
-    pathname?: string
-  }
-}
+type LocationState = { from?: { pathname?: string; search?: string; hash?: string } } | null
 
 export function LoginPage() {
   const { isAuthenticated, login } = useAuth()
-  const navigate = useNavigate()
   const location = useLocation()
   const [formError, setFormError] = useState<string | null>(null)
   const {
     formState: { errors, isSubmitting },
     handleSubmit,
     register,
-    setError,
-  } = useForm<LoginInput>()
+  } = useForm<LoginInput>({ resolver: zodResolver(loginSchema) })
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />
+    const from = (location.state as LocationState)?.from
+    const target = from?.pathname ? from : '/dashboard'
+    return <Navigate to={target} replace />
   }
-
-  const redirectTo = (location.state as LocationState | null)?.from?.pathname || '/dashboard'
 
   async function onSubmit(values: LoginInput) {
     setFormError(null)
-    const result = loginSchema.safeParse(values)
-
-    if (!result.success) {
-      result.error.issues.forEach((issue) => {
-        const field = issue.path[0]
-        if (field === 'email' || field === 'password') {
-          setError(field, { message: issue.message })
-        }
-      })
-      return
-    }
-
     try {
-      await login(result.data)
-      navigate(redirectTo, { replace: true })
+      await login(values)
     } catch (error) {
       setFormError(getErrorMessage(error, 'Invalid email or password.'))
     }
   }
 
   return (
-    <main className="auth-shell">
-      <section className="auth-card rise" aria-labelledby="login-heading">
-        <Link to="/" aria-label="Back to the Prodify home page">
-          <Logo />
-        </Link>
-        <h1 id="login-heading">Welcome back</h1>
-        <p className="auth-muted">Pick up where you left off. Track, analyze, improve.</p>
-
-        <form className="auth-form" onSubmit={handleSubmit(onSubmit)} noValidate>
-          <label>
-            Email
-            <input
-              type="email"
-              autoComplete="email"
-              inputMode="email"
-              placeholder="you@example.com"
-              {...register('email')}
-            />
-            {errors.email?.message ? <span>{errors.email.message}</span> : null}
-          </label>
-
-          <label>
-            Password
-            <input type="password" autoComplete="current-password" {...register('password')} />
-            {errors.password?.message ? <span>{errors.password.message}</span> : null}
-          </label>
-
-          {formError ? (
-            <p className="auth-error" role="alert">
-              {formError}
-            </p>
-          ) : null}
-
-          <button type="submit" className="btn-primary btn-block" disabled={isSubmitting}>
-            {isSubmitting ? 'Signing in...' : 'Sign in'}
-          </button>
-        </form>
-
-        <div className="auth-footer">
+    <AuthCard
+      title="Welcome back"
+      description="Pick up where you left off. Track, analyze, improve."
+      footer={
+        <>
           <span>New to Prodify?</span>
           <Link to="/register">Create an account</Link>
-        </div>
-      </section>
-    </main>
+        </>
+      }
+    >
+      <form className="form" onSubmit={handleSubmit(onSubmit)} noValidate>
+        <label>
+          Email
+          <input
+            type="email"
+            autoComplete="email"
+            inputMode="email"
+            placeholder="you@example.com"
+            aria-invalid={Boolean(errors.email)}
+            {...register('email')}
+          />
+          {errors.email ? <span className="inline-error">{errors.email.message}</span> : null}
+        </label>
+
+        <label>
+          Password
+          <PasswordInput
+            autoComplete="current-password"
+            aria-invalid={Boolean(errors.password)}
+            {...register('password')}
+          />
+          {errors.password ? <span className="inline-error">{errors.password.message}</span> : null}
+        </label>
+
+        {formError ? (
+          <p className="form-error" role="alert">
+            {formError}
+          </p>
+        ) : null}
+
+        <button type="submit" className="btn-primary btn-block" disabled={isSubmitting}>
+          {isSubmitting ? 'Signing in…' : 'Sign in'}
+        </button>
+      </form>
+    </AuthCard>
   )
 }
