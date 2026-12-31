@@ -61,4 +61,4 @@ Everything lives in [`docs/`](docs/README.md): product vision and specs, setup, 
 
 ## License
 
-Private project. All rights reserved unless a license file is added.
+[MIT](LICENSE). Use it as you like, as long as the copyright notice stays in.
