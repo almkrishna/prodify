@@ -13,6 +13,7 @@ from app.modules.activities.schemas import (
     ActivityListResponse,
     ActivityResponse,
     ActivityUpdateRequest,
+    ActivityVocabulary,
 )
 from app.modules.activities.service import ActivityService
 from app.modules.auth.models import User
@@ -70,6 +71,14 @@ def get_activity_defaults(
     return ApiSuccessResponse(data=activity_service.get_defaults(user_id=current_user.id))
 
 
+@router.get("/vocabulary", response_model=ApiSuccessResponse[ActivityVocabulary])
+def get_activity_vocabulary(
+    current_user: Annotated[User, Depends(get_current_user)],
+    activity_service: Annotated[ActivityService, Depends(get_activity_service)],
+) -> ApiSuccessResponse[ActivityVocabulary]:
+    return ApiSuccessResponse(data=activity_service.get_vocabulary(user_id=current_user.id))
+
+
 @router.put("/{activity_id}", response_model=ApiSuccessResponse[ActivityResponse])
 def update_activity(
     activity_id: int,
@@ -93,3 +102,14 @@ def delete_activity(
 ) -> Response:
     activity_service.delete(activity_id=activity_id, user_id=current_user.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{activity_id}/restore", response_model=ApiSuccessResponse[ActivityResponse])
+def restore_activity(
+    activity_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    activity_service: Annotated[ActivityService, Depends(get_activity_service)],
+) -> ApiSuccessResponse[ActivityResponse]:
+    """Undo a delete."""
+    activity = activity_service.restore(activity_id=activity_id, user_id=current_user.id)
+    return ApiSuccessResponse(data=ActivityResponse.model_validate(activity))

@@ -33,7 +33,7 @@ def create_goal(
     current_user: Annotated[User, Depends(get_current_user)],
     goal_service: Annotated[GoalService, Depends(get_goal_service)],
 ) -> ApiSuccessResponse[GoalResponse]:
-    return ApiSuccessResponse(data=goal_service.create(user_id=current_user.id, payload=payload))
+    return ApiSuccessResponse(data=goal_service.create(user=current_user, payload=payload))
 
 
 @router.get("", response_model=ApiSuccessResponse[GoalListResponse])
@@ -43,7 +43,7 @@ def list_goals(
     status_filter: Annotated[GoalStatus | None, Query(alias="status")] = None,
 ) -> ApiSuccessResponse[GoalListResponse]:
     return ApiSuccessResponse(
-        data=goal_service.list_goals(user_id=current_user.id, status_filter=status_filter)
+        data=goal_service.list_goals(user=current_user, status_filter=status_filter)
     )
 
 
@@ -55,7 +55,7 @@ def update_goal(
     goal_service: Annotated[GoalService, Depends(get_goal_service)],
 ) -> ApiSuccessResponse[GoalResponse]:
     return ApiSuccessResponse(
-        data=goal_service.update(goal_id=goal_id, user_id=current_user.id, payload=payload)
+        data=goal_service.update(goal_id=goal_id, user=current_user, payload=payload)
     )
 
 

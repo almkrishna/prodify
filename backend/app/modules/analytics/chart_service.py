@@ -1,83 +1,141 @@
-from datetime import date
+from collections import defaultdict
+from collections.abc import Callable
 
-from app.modules.analytics.repository import AnalyticsRepository
+from app.modules.analytics.periods import Period
+from app.modules.analytics.repository import AnalyticsRepository, CategoryTotals, DayTotals
 from app.modules.analytics.schemas import (
+    CodingAnalyticsPoint,
     CodingAnalyticsResponse,
+    ComparisonAnalyticsPoint,
+    ComparisonAnalyticsResponse,
+    LanguageDistributionItem,
     LanguageDistributionResponse,
+    StudyAnalyticsPoint,
     StudyAnalyticsResponse,
+    SubjectDistributionItem,
     SubjectDistributionResponse,
 )
+
+
+def _hours(minutes: int) -> float:
+    return round(minutes / 60, 2)
 
 
 class ChartService:
     def __init__(self, analytics_repository: AnalyticsRepository) -> None:
         self.repository = analytics_repository
 
-    def get_study_trend(
-        self, *, user_id: int, start_date: date, end_date: date
-    ) -> StudyAnalyticsResponse:
-        raw_data = self.repository.get_study_analytics(
-            user_id=user_id, start_date=start_date, end_date=end_date
+    def get_study_trend(self, *, user_id: int, period: Period) -> StudyAnalyticsResponse:
+        points = self._bucketed(user_id, period, lambda day: day.study_minutes > 0)
+        return StudyAnalyticsResponse(
+            **self._axis(period),
+            items=[
+                StudyAnalyticsPoint(
+                    activity_date=point.day,
+                    study_hours=_hours(point.study_minutes),
+                    total_minutes=point.study_minutes,
+                )
+                for point in points
+            ],
         )
-        items = [
-            {
-                "activity_date": str(row_date),
-                "study_hours": round(minutes / 60, 2),
-                "total_minutes": minutes,
-            }
-            for row_date, minutes in raw_data
-        ]
-        return StudyAnalyticsResponse(items=items)
 
-    def get_coding_trend(
-        self, *, user_id: int, start_date: date, end_date: date
-    ) -> CodingAnalyticsResponse:
-        raw_data = self.repository.get_coding_analytics(
-            user_id=user_id, start_date=start_date, end_date=end_date
+    def get_coding_trend(self, *, user_id: int, period: Period) -> CodingAnalyticsResponse:
+        points = self._bucketed(user_id, period, lambda day: day.coding_minutes > 0)
+        return CodingAnalyticsResponse(
+            **self._axis(period),
+            items=[
+                CodingAnalyticsPoint(
+                    activity_date=point.day,
+                    coding_hours=_hours(point.coding_minutes),
+                    problems_solved=point.problems_solved,
+                )
+                for point in points
+            ],
         )
-        items = [
-            {
-                "activity_date": str(row_date),
-                "coding_hours": round(minutes / 60, 2),
-                "problems_solved": problems,
-            }
-            for row_date, minutes, problems in raw_data
-        ]
-        return CodingAnalyticsResponse(items=items)
+
+    def get_comparison(self, *, user_id: int, period: Period) -> ComparisonAnalyticsResponse:
+        points = self._bucketed(user_id, period, lambda day: day.total_minutes > 0)
+        return ComparisonAnalyticsResponse(
+            **self._axis(period),
+            items=[
+                ComparisonAnalyticsPoint(
+                    activity_date=point.day,
+                    study_minutes=point.study_minutes,
+                    coding_minutes=point.coding_minutes,
+                    study_hours=_hours(point.study_minutes),
+                    coding_hours=_hours(point.coding_minutes),
+                    problems_solved=point.problems_solved,
+                )
+                for point in points
+            ],
+        )
 
     def get_subject_distribution(
-        self, *, user_id: int, start_date: date, end_date: date
+        self, *, user_id: int, period: Period
     ) -> SubjectDistributionResponse:
-        raw_data = self.repository.get_subject_distribution(
-            user_id=user_id, start_date=start_date, end_date=end_date
+        subjects = self.repository.list_subjects(
+            user_id=user_id, start_date=period.start, end_date=period.end
         )
-        total_minutes = sum(minutes for _, minutes in raw_data)
-        items = [
-            {
-                "subject": subject,
-                "total_minutes": minutes,
-                "percentage": round(minutes / total_minutes * 100, 2) if total_minutes > 0 else 0,
-            }
-            for subject, minutes in raw_data
-            if subject is not None
-        ]
-        return SubjectDistributionResponse(items=items)
+        return SubjectDistributionResponse(
+            items=[
+                SubjectDistributionItem(
+                    subject=subject.name, total_minutes=subject.minutes, percentage=percentage
+                )
+                for subject, percentage in self._with_share(subjects)
+            ]
+        )
 
     def get_language_distribution(
-        self, *, user_id: int, start_date: date, end_date: date
+        self, *, user_id: int, period: Period
     ) -> LanguageDistributionResponse:
-        raw_data = self.repository.get_language_distribution(
-            user_id=user_id, start_date=start_date, end_date=end_date
+        languages = self.repository.list_languages(
+            user_id=user_id, start_date=period.start, end_date=period.end
         )
-        total_minutes = sum(minutes for _, minutes, _ in raw_data)
-        items = [
-            {
-                "language": language,
-                "total_minutes": minutes,
-                "problems_solved": problems,
-                "percentage": round(minutes / total_minutes * 100, 2) if total_minutes > 0 else 0,
-            }
-            for language, minutes, problems in raw_data
-            if language is not None
+        return LanguageDistributionResponse(
+            items=[
+                LanguageDistributionItem(
+                    language=language.name,
+                    total_minutes=language.minutes,
+                    problems_solved=language.problems_solved,
+                    percentage=percentage,
+                )
+                for language, percentage in self._with_share(languages)
+            ]
+        )
+
+    def _bucketed(
+        self, user_id: int, period: Period, has_data: Callable[[DayTotals], bool]
+    ) -> list[DayTotals]:
+        """Totals per bucket with quiet buckets as zeros; empty when nothing was logged."""
+        days = self.repository.list_day_totals(
+            user_id=user_id, start_date=period.start, end_date=period.end
+        )
+        if not any(has_data(day) for day in days):
+            return []
+
+        grouped: defaultdict[object, list[DayTotals]] = defaultdict(list)
+        for day in days:
+            grouped[period.bucket_of(day.day)].append(day)
+        return [
+            DayTotals(
+                day=bucket,
+                total_minutes=sum(day.total_minutes for day in grouped[bucket]),
+                study_minutes=sum(day.study_minutes for day in grouped[bucket]),
+                coding_minutes=sum(day.coding_minutes for day in grouped[bucket]),
+                problems_solved=sum(day.problems_solved for day in grouped[bucket]),
+            )
+            for bucket in period.buckets()
         ]
-        return LanguageDistributionResponse(items=items)
+
+    @staticmethod
+    def _axis(period: Period) -> dict:
+        return {
+            "granularity": period.granularity,
+            "start_date": period.start,
+            "end_date": period.end,
+        }
+
+    @staticmethod
+    def _with_share(items: list[CategoryTotals]) -> list[tuple[CategoryTotals, float]]:
+        total = sum(item.minutes for item in items)
+        return [(item, round(item.minutes / total * 100, 2) if total else 0) for item in items]

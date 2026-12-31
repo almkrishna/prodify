@@ -1,4 +1,3 @@
-import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
@@ -10,8 +9,8 @@ from app.modules.activities.repository import ActivityRepository
 from app.modules.auth.models import User
 from app.modules.integrations.schemas import GitHubSuggestion, GitHubSuggestionsResponse
 from app.shared.dates import resolve_timezone, today_in_timezone
+from app.shared.validation import GITHUB_USERNAME_PATTERN
 
-GITHUB_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 LOOKBACK_DAYS = 14
 MAX_MESSAGES = 5
 
@@ -31,7 +30,7 @@ class GitHubIntegrationService:
         username = (user.github_username or "").strip()
         if not username or not GITHUB_USERNAME_PATTERN.match(username):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail="Add a valid GitHub username in Settings first.",
             )
 
@@ -41,7 +40,7 @@ class GitHubIntegrationService:
         cutoff = today - timedelta(days=LOOKBACK_DAYS)
 
         grouped: dict[tuple[str, str], dict] = defaultdict(
-            lambda: {"count": 0, "messages": [], "times": []}
+            lambda: {"pushes": 0, "commits": 0, "messages": [], "times": []}
         )
         for event in events:
             if event.get("type") != "PushEvent":
@@ -57,19 +56,23 @@ class GitHubIntegrationService:
             payload = event.get("payload") or {}
             commits = payload.get("commits") or []
             bucket = grouped[(repo_name, local_date.isoformat())]
-            bucket["count"] += max(len(commits), 1)
+            bucket["pushes"] += 1
+            bucket["commits"] += len(commits)
             bucket["times"].append(created_at.strftime("%H:%M"))
             for commit in commits:
-                message = (commit.get("message") or "").splitlines()[0].strip()
+                message = (commit.get("message") or "").strip().partition("\n")[0].strip()
                 if message and len(bucket["messages"]) < MAX_MESSAGES:
                     bucket["messages"].append(message[:120])
 
+        refs = {key: f"github:{key[0]}@{key[1]}" for key in grouped}
+        logged = self.activity_repository.list_external_refs(
+            user_id=user.id, external_refs=list(refs.values())
+        )
+
         items: list[GitHubSuggestion] = []
         for (repo_name, iso_date), bucket in grouped.items():
-            external_ref = f"github:{repo_name}@{iso_date}"
-            if self.activity_repository.get_by_external_ref(
-                user_id=user.id, external_ref=external_ref
-            ):
+            external_ref = refs[(repo_name, iso_date)]
+            if external_ref in logged:
                 continue
             times = sorted(bucket["times"])
             items.append(
@@ -78,7 +81,8 @@ class GitHubIntegrationService:
                     repository=repo_name,
                     repository_url=f"https://github.com/{repo_name}",
                     activity_date=datetime.fromisoformat(iso_date).date(),
-                    commit_count=bucket["count"],
+                    push_count=bucket["pushes"],
+                    commit_count=bucket["commits"],
                     messages=bucket["messages"],
                     first_commit_time=times[0] if times else None,
                     last_commit_time=times[-1] if times else None,
@@ -111,7 +115,7 @@ class GitHubIntegrationService:
 
         if response.status_code == 404:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail="GitHub user not found. Check the username in Settings.",
             )
         if response.status_code in {403, 429}:
@@ -125,5 +129,13 @@ class GitHubIntegrationService:
                 detail="GitHub returned an unexpected response.",
             )
 
-        data = response.json()
-        return data if isinstance(data, list) else []
+        try:
+            data = response.json()
+        except ValueError as exc:  # e.g. a proxy or captive portal answering with HTML
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="GitHub returned an unexpected response.",
+            ) from exc
+        if not isinstance(data, list):
+            return []
+        return [event for event in data if isinstance(event, dict)]

@@ -11,7 +11,6 @@ from sqlalchemy import (
     String,
     Text,
     Time,
-    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
@@ -72,6 +71,7 @@ class Activity(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
+        index=True,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -113,13 +113,10 @@ class CodingDetails(Base):
 
 
 class ActivityReview(Base):
-    """A spaced-review check-in on a session's takeaway (3, 7 or 30 days later)."""
+    """A recall check on a session's takeaway. A stage can recur after a forgotten one."""
 
     __tablename__ = "activity_reviews"
-    __table_args__ = (
-        UniqueConstraint("activity_id", "stage_days", name="uq_activity_reviews_activity_stage"),
-        Index("ix_activity_reviews_user_reviewed", "user_id", "reviewed_at"),
-    )
+    __table_args__ = (Index("ix_activity_reviews_user_reviewed", "user_id", "reviewed_at"),)
 
     id: Mapped[int] = mapped_column(PrimaryKeyInteger, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(

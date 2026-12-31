@@ -3,24 +3,19 @@ from collections.abc import Generator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.orm import Session
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("JWT_SECRET_KEY", "unit-test-secret-key-that-is-long-enough-123456")
 
+import bcrypt  # noqa: E402
+from app.core import security  # noqa: E402
 from app.core.database import Base  # noqa: E402
 from app.core.dependencies import database_session  # noqa: E402
 from app.main import app  # noqa: E402
 
-engine = create_engine(
-    "sqlite://",
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
-)
-TestingSessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+from tests.conftest_db import TestingSessionLocal, engine  # noqa: E402
 
 
 def override_database_session() -> Generator[Session]:
@@ -32,6 +27,16 @@ def override_database_session() -> Generator[Session]:
 
 
 app.dependency_overrides[database_session] = override_database_session
+
+
+@pytest.fixture(autouse=True, scope="session")
+def cheap_password_hashing() -> Generator[None]:
+    """Real bcrypt at its lowest cost: same code path, without 0.2 s per sign-up."""
+    patch = pytest.MonkeyPatch()
+    real_gensalt = bcrypt.gensalt
+    patch.setattr(security.bcrypt, "gensalt", lambda: real_gensalt(4))
+    yield
+    patch.undo()
 
 
 @pytest.fixture(autouse=True)

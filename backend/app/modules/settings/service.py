@@ -1,9 +1,9 @@
 import csv
 import io
 from datetime import UTC, datetime
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import get_settings
 from app.core.security import create_access_token, hash_password, verify_password
@@ -20,6 +20,7 @@ from app.modules.settings.schemas import (
     ProfileUpdateRequest,
     SettingsUserResponse,
 )
+from app.shared.dates import is_valid_timezone
 
 CSV_COLUMNS = [
     "id",
@@ -58,16 +59,21 @@ class SettingsService:
 
     def update_profile(self, *, user: User, payload: ProfileUpdateRequest) -> SettingsUserResponse:
         normalized_email = payload.email.lower()
+        email_taken = HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        )
         existing_user = self.repository.get_by_email(normalized_email)
         if existing_user is not None and existing_user.id != user.id:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="An account with this email already exists.",
-            )
+            raise email_taken
 
         user.name = payload.name
         user.email = normalized_email
-        updated_user = self.repository.update_user(user)
+        try:
+            updated_user = self.repository.update_user(user)
+        except IntegrityError as exc:
+            self.repository.db.rollback()
+            raise email_taken from exc
         return SettingsUserResponse.model_validate(updated_user)
 
     def change_password(
@@ -155,12 +161,8 @@ class SettingsService:
 
     @staticmethod
     def _validate_timezone(timezone: str) -> None:
-        if timezone.upper() == "UTC":
-            return
-        try:
-            ZoneInfo(timezone)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
+        if not is_valid_timezone(timezone):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail="Enter a valid IANA timezone, such as UTC or Asia/Kolkata.",
-            ) from exc
+            )

@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.modules.activities.schemas import ActivityResponse
+from app.modules.goals.schemas import GoalProgressSummary
 
 
 class TodaySummary(BaseModel):
@@ -30,11 +31,6 @@ class ConsistencySummary(BaseModel):
     active_weekdays: list[int]
 
 
-class GoalProgressSummary(BaseModel):
-    completed: float
-    active_goals: int
-
-
 class MiniChartPoint(BaseModel):
     activity_date: date
     study_hours: float
@@ -42,6 +38,7 @@ class MiniChartPoint(BaseModel):
 
 
 class DashboardResponse(BaseModel):
+    local_date: date  # today in the user's time zone, which the browser may not share
     today: TodaySummary
     streak: StreakSummary
     consistency: ConsistencySummary

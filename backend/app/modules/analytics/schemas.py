@@ -2,38 +2,47 @@ from datetime import date
 
 from pydantic import BaseModel
 
+from app.modules.analytics.periods import Granularity
 
-class DateRangeParams(BaseModel):
-    range: str | None = "7d"
+
+class TrendResponse(BaseModel):
+    """`activity_date` of each item is the first day of its bucket."""
+
+    granularity: Granularity
+    start_date: date
+    end_date: date
 
 
 class StudyAnalyticsPoint(BaseModel):
-    activity_date: str
+    activity_date: date
     study_hours: float
     total_minutes: int
 
 
-class StudyAnalyticsResponse(BaseModel):
+class StudyAnalyticsResponse(TrendResponse):
     items: list[StudyAnalyticsPoint]
 
 
 class CodingAnalyticsPoint(BaseModel):
-    activity_date: str
+    activity_date: date
     coding_hours: float
     problems_solved: int
 
 
-class CodingAnalyticsResponse(BaseModel):
+class CodingAnalyticsResponse(TrendResponse):
     items: list[CodingAnalyticsPoint]
 
 
 class ComparisonAnalyticsPoint(BaseModel):
-    activity_date: str
+    activity_date: date
+    study_minutes: int
+    coding_minutes: int
     study_hours: float
     coding_hours: float
+    problems_solved: int
 
 
-class ComparisonAnalyticsResponse(BaseModel):
+class ComparisonAnalyticsResponse(TrendResponse):
     items: list[ComparisonAnalyticsPoint]
 
 
@@ -76,6 +85,13 @@ class Insight(BaseModel):
 
 
 class AnalyticsSummary(BaseModel):
+    total_minutes: int
+    study_minutes: int
+    coding_minutes: int
+    sessions: int
+    days_active: int
+    problems_solved: int
+    change_percentage: float | None
     current_streak: int
     longest_streak: int
     average_study_session_hours: float

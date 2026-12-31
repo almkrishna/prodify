@@ -1,6 +1,7 @@
 from collections.abc import Generator
 
 from sqlalchemy import BigInteger, Integer, create_engine, event
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import get_settings
@@ -23,11 +24,17 @@ def build_engine(database_url: str):
             connect_args={"check_same_thread": False},
             pool_pre_ping=True,
         )
+        on_disk = make_url(database_url).database not in (None, "", ":memory:")
 
         @event.listens_for(engine, "connect")
-        def enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:  # noqa: ANN001
+        def configure_sqlite(dbapi_connection, _connection_record) -> None:  # noqa: ANN001
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
+            # Wait for a competing writer instead of failing with "database is locked".
+            cursor.execute("PRAGMA busy_timeout=5000")
+            if on_disk:
+                cursor.execute("PRAGMA journal_mode=WAL")
+                cursor.execute("PRAGMA synchronous=NORMAL")
             cursor.close()
 
         return engine

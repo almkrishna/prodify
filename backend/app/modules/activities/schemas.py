@@ -4,16 +4,26 @@ from datetime import date, datetime, time
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.modules.activities.models import ActivityType
+from app.shared.validation import multi_line, not_in_future, not_null, single_line, wall_clock
 
 V1_ACTIVITY_TYPES = {ActivityType.STUDY, ActivityType.CODING}
 EXTERNAL_REF_PATTERN = re.compile(r"^[a-z]+:[A-Za-z0-9._/@:-]{1,200}$")
 
 
-def _normalize_text(value: object) -> object:
-    if isinstance(value, str):
-        normalized = " ".join(value.split())
-        return normalized or None
+def session_minutes(start_time: time, end_time: time) -> int:
+    """Whole minutes between two times on one day; rejects anything under a minute."""
+    start = start_time.hour * 3600 + start_time.minute * 60 + start_time.second
+    end = end_time.hour * 3600 + end_time.minute * 60 + end_time.second
+    if end <= start:
+        raise ValueError("End time must be after the start time.")
+    if end - start < 60:
+        raise ValueError("A session must last at least one minute.")
+    return (end - start) // 60
 
+
+def _supported_type(value: ActivityType | None) -> ActivityType | None:
+    if value is not None and value not in V1_ACTIVITY_TYPES:
+        raise ValueError("Version 1 supports Study and Coding activities only.")
     return value
 
 
@@ -44,42 +54,25 @@ class ActivityBase(BaseModel):
     focus_rating: int | None = Field(default=None, ge=1, le=5)
     external_ref: str | None = Field(default=None, max_length=255)
 
-    @field_validator("activity_type")
-    @classmethod
-    def validate_v1_activity_type(cls, value: ActivityType) -> ActivityType:
-        if value not in V1_ACTIVITY_TYPES:
-            raise ValueError("Version 1 supports Study and Coding activities only.")
-
-        return value
-
-    @field_validator("activity_name", "subject", "topic", "notes", "takeaway", mode="before")
-    @classmethod
-    def normalize_optional_text(cls, value: object) -> object:
-        return _normalize_text(value)
+    _type = field_validator("activity_type")(_supported_type)
+    _single_line = field_validator("activity_name", "subject", "topic", "takeaway", mode="before")(
+        single_line
+    )
+    _multi_line = field_validator("notes", mode="before")(multi_line)
+    _wall_clock = field_validator("start_time", "end_time")(wall_clock)
+    _past = field_validator("activity_date")(not_in_future)
 
     @field_validator("external_ref")
     @classmethod
     def validate_external_ref(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        if not EXTERNAL_REF_PATTERN.match(value):
+        if value is not None and not EXTERNAL_REF_PATTERN.match(value):
             raise ValueError("External reference must look like 'source:identifier'.")
-
-        return value
-
-    @field_validator("activity_date")
-    @classmethod
-    def validate_not_far_future(cls, value: date) -> date:
-        if (value - date.today()).days > 1:
-            raise ValueError("Activity date cannot be in the future.")
 
         return value
 
     @model_validator(mode="after")
     def validate_time_range(self) -> "ActivityBase":
-        if self.end_time <= self.start_time:
-            raise ValueError("End time must be greater than start time.")
-
+        session_minutes(self.start_time, self.end_time)
         return self
 
 
@@ -100,18 +93,16 @@ class ActivityUpdateRequest(BaseModel):
     difficulty: int | None = Field(default=None, ge=1, le=5)
     focus_rating: int | None = Field(default=None, ge=1, le=5)
 
-    @field_validator("activity_type")
-    @classmethod
-    def validate_v1_activity_type(cls, value: ActivityType | None) -> ActivityType | None:
-        if value is not None and value not in V1_ACTIVITY_TYPES:
-            raise ValueError("Version 1 supports Study and Coding activities only.")
-
-        return value
-
-    @field_validator("activity_name", "subject", "topic", "notes", "takeaway", mode="before")
-    @classmethod
-    def normalize_optional_text(cls, value: object) -> object:
-        return _normalize_text(value)
+    _type = field_validator("activity_type")(_supported_type)
+    _single_line = field_validator("activity_name", "subject", "topic", "takeaway", mode="before")(
+        single_line
+    )
+    _multi_line = field_validator("notes", mode="before")(multi_line)
+    _wall_clock = field_validator("start_time", "end_time")(wall_clock)
+    _past = field_validator("activity_date")(not_in_future)
+    _required = field_validator(
+        "activity_type", "activity_name", "activity_date", "start_time", "end_time"
+    )(not_null)
 
 
 class ActivityResponse(BaseModel):
@@ -155,3 +146,11 @@ class ActivityDefaults(BaseModel):
     topic: str | None
     language: str | None = None
     platform: str | None = None
+
+
+class ActivityVocabulary(BaseModel):
+    """Values the user has typed before, most used first, for autocomplete."""
+
+    subjects: list[str]
+    languages: list[str]
+    platforms: list[str]

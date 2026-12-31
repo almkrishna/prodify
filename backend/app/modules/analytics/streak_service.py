@@ -1,39 +1,40 @@
+from collections import defaultdict
 from datetime import date, timedelta
 
 
 class StreakService:
     @staticmethod
     def calculate_streaks(*, activity_dates: list[date], today: date) -> tuple[int, int]:
-        if not activity_dates:
+        """Return (current, longest).
+
+        A streak that reached yesterday is still alive: today is not over, so an
+        unlogged today must not read as a broken streak.
+        """
+        unique_dates = set(activity_dates)
+        if not unique_dates:
             return 0, 0
 
-        unique_dates = sorted(set(activity_dates))
-        longest = 1
-        current_run = 1
+        longest = run = 0
+        previous: date | None = None
+        for day in sorted(unique_dates):
+            run = run + 1 if previous == day - timedelta(days=1) else 1
+            longest = max(longest, run)
+            previous = day
 
-        for index in range(1, len(unique_dates)):
-            if unique_dates[index] == unique_dates[index - 1] + timedelta(days=1):
-                current_run += 1
-            else:
-                current_run = 1
-
-            longest = max(longest, current_run)
-
-        activity_date_set = set(unique_dates)
+        cursor = today if today in unique_dates else today - timedelta(days=1)
         current = 0
-        cursor = today
-
-        while cursor in activity_date_set:
+        while cursor in unique_dates:
             current += 1
             cursor -= timedelta(days=1)
 
         return current, longest
 
     @staticmethod
-    def get_most_productive_day(
-        *, activity_dates: list[date], date_minutes: dict[date, int]
-    ) -> date | None:
-        if not activity_dates:
+    def best_weekday(date_minutes: dict[date, int]) -> int | None:
+        """Weekday (0 = Monday) with the most logged time in total."""
+        totals: defaultdict[int, int] = defaultdict(int)
+        for day, minutes in date_minutes.items():
+            totals[day.weekday()] += minutes
+        if not totals:
             return None
-
-        return max(activity_dates, key=lambda d: date_minutes.get(d, 0), default=None)
+        return max(sorted(totals), key=lambda weekday: totals[weekday])

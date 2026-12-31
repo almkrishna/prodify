@@ -1,182 +1,68 @@
-from datetime import date, timedelta
+from dataclasses import dataclass
+from datetime import date
 
 from sqlalchemy import case, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app.modules.activities.models import Activity, ActivityType, CodingDetails
-from app.modules.goals.models import Goal, GoalStatus
+
+
+@dataclass(frozen=True)
+class DayTotals:
+    """One day of logged work. Every chart and summary is an aggregation of these."""
+
+    day: date
+    total_minutes: int = 0
+    study_minutes: int = 0
+    coding_minutes: int = 0
+    study_sessions: int = 0
+    coding_sessions: int = 0
+    problems_solved: int = 0
+    sessions: int = 0
+
+
+@dataclass(frozen=True)
+class CategoryTotals:
+    name: str
+    minutes: int
+    problems_solved: int
+
+
+def _sum_for(activity_type: ActivityType, value):  # noqa: ANN001, ANN202
+    return func.coalesce(
+        func.sum(case((Activity.activity_type == activity_type, value), else_=0)), 0
+    )
 
 
 class AnalyticsRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def get_date_range(self, *, range_param: str | None = None) -> tuple[date, date]:
-        today = date.today()
-        if range_param == "7d":
-            start_date = today - timedelta(days=6)
-        elif range_param == "30d":
-            start_date = today - timedelta(days=29)
-        elif range_param == "90d":
-            start_date = today - timedelta(days=89)
-        elif range_param == "year":
-            start_date = date(today.year, 1, 1)
-        elif range_param == "all":
-            start_date = date(2020, 1, 1)
-        else:
-            start_date = today - timedelta(days=6)
-
-        return start_date, today
-
-    def get_study_analytics(
-        self, *, user_id: int, start_date: date, end_date: date
-    ) -> list[tuple[date, int]]:
+    def list_day_totals(self, *, user_id: int, start_date: date, end_date: date) -> list[DayTotals]:
+        """Totals per logged day, oldest first. Days without sessions are absent."""
         statement = (
             select(
                 Activity.activity_date,
-                func.coalesce(func.sum(Activity.duration_minutes), 0),
-            )
-            .where(
-                Activity.user_id == user_id,
-                Activity.activity_type == ActivityType.STUDY,
-                Activity.deleted_at.is_(None),
-                Activity.activity_date >= start_date,
-                Activity.activity_date <= end_date,
-            )
-            .group_by(Activity.activity_date)
-            .order_by(Activity.activity_date)
-        )
-        return [(row[0], int(row[1])) for row in self.db.execute(statement).all()]
-
-    def get_coding_analytics(
-        self, *, user_id: int, start_date: date, end_date: date
-    ) -> list[tuple[date, int, int]]:
-        statement = (
-            select(
-                Activity.activity_date,
-                func.coalesce(func.sum(Activity.duration_minutes), 0),
+                func.sum(Activity.duration_minutes),
+                _sum_for(ActivityType.STUDY, Activity.duration_minutes),
+                _sum_for(ActivityType.CODING, Activity.duration_minutes),
+                _sum_for(ActivityType.STUDY, 1),
+                _sum_for(ActivityType.CODING, 1),
                 func.coalesce(func.sum(CodingDetails.problems_solved), 0),
+                func.count(Activity.id),
             )
             .select_from(Activity)
             .outerjoin(CodingDetails, CodingDetails.activity_id == Activity.id)
-            .where(
-                Activity.user_id == user_id,
-                Activity.activity_type == ActivityType.CODING,
-                Activity.deleted_at.is_(None),
-                Activity.activity_date >= start_date,
-                Activity.activity_date <= end_date,
-            )
+            .where(*self._in_period(user_id, start_date, end_date))
             .group_by(Activity.activity_date)
             .order_by(Activity.activity_date)
         )
-        return [(row[0], int(row[1]), int(row[2])) for row in self.db.execute(statement).all()]
+        return [
+            DayTotals(row[0], *(int(value) for value in row[1:]))
+            for row in self.db.execute(statement)
+        ]
 
-    def get_comparison_analytics(
-        self, *, user_id: int, start_date: date, end_date: date
-    ) -> list[tuple[date, int, int]]:
-        statement = (
-            select(
-                Activity.activity_date,
-                func.coalesce(
-                    func.sum(
-                        case(
-                            (
-                                Activity.activity_type == ActivityType.STUDY,
-                                Activity.duration_minutes,
-                            ),
-                            else_=0,
-                        )
-                    ),
-                    0,
-                ),
-                func.coalesce(
-                    func.sum(
-                        case(
-                            (
-                                Activity.activity_type == ActivityType.CODING,
-                                Activity.duration_minutes,
-                            ),
-                            else_=0,
-                        )
-                    ),
-                    0,
-                ),
-            )
-            .where(
-                Activity.user_id == user_id,
-                Activity.deleted_at.is_(None),
-                Activity.activity_date >= start_date,
-                Activity.activity_date <= end_date,
-                Activity.activity_type.in_([ActivityType.STUDY, ActivityType.CODING]),
-            )
-            .group_by(Activity.activity_date)
-            .order_by(Activity.activity_date)
-        )
-        return [(row[0], int(row[1]), int(row[2])) for row in self.db.execute(statement).all()]
-
-    def get_subject_distribution(
-        self, *, user_id: int, start_date: date, end_date: date
-    ) -> list[tuple[str, int]]:
-        statement = (
-            select(
-                Activity.subject,
-                func.coalesce(func.sum(Activity.duration_minutes), 0),
-            )
-            .where(
-                Activity.user_id == user_id,
-                Activity.activity_type == ActivityType.STUDY,
-                Activity.subject.is_not(None),
-                Activity.deleted_at.is_(None),
-                Activity.activity_date >= start_date,
-                Activity.activity_date <= end_date,
-            )
-            .group_by(Activity.subject)
-            .order_by(func.sum(Activity.duration_minutes).desc())
-        )
-        return [(row[0], int(row[1])) for row in self.db.execute(statement).all()]
-
-    def get_language_distribution(
-        self, *, user_id: int, start_date: date, end_date: date
-    ) -> list[tuple[str, int, int]]:
-        statement = (
-            select(
-                CodingDetails.language,
-                func.coalesce(func.sum(Activity.duration_minutes), 0),
-                func.coalesce(func.sum(CodingDetails.problems_solved), 0),
-            )
-            .select_from(Activity)
-            .join(CodingDetails, CodingDetails.activity_id == Activity.id)
-            .where(
-                Activity.user_id == user_id,
-                Activity.activity_type == ActivityType.CODING,
-                Activity.deleted_at.is_(None),
-                Activity.activity_date >= start_date,
-                Activity.activity_date <= end_date,
-            )
-            .group_by(CodingDetails.language)
-            .order_by(func.sum(Activity.duration_minutes).desc())
-        )
-        return [(row[0], int(row[1]), int(row[2])) for row in self.db.execute(statement).all()]
-
-    def get_heatmap_data(
-        self, *, user_id: int, start_date: date, end_date: date
-    ) -> list[tuple[date, int]]:
-        statement = (
-            select(
-                Activity.activity_date,
-                func.coalesce(func.sum(Activity.duration_minutes), 0),
-            )
-            .where(
-                Activity.user_id == user_id,
-                Activity.deleted_at.is_(None),
-                Activity.activity_date >= start_date,
-                Activity.activity_date <= end_date,
-            )
-            .group_by(Activity.activity_date)
-        )
-        return [(row[0], int(row[1])) for row in self.db.execute(statement).all()]
-
-    def get_activity_dates(self, *, user_id: int) -> list[date]:
+    def list_activity_dates(self, *, user_id: int) -> list[date]:
         statement = (
             select(Activity.activity_date)
             .where(Activity.user_id == user_id, Activity.deleted_at.is_(None))
@@ -185,67 +71,61 @@ class AnalyticsRepository:
         )
         return list(self.db.scalars(statement).all())
 
-    def get_activity_stats(
+    def get_first_activity_date(self, *, user_id: int) -> date | None:
+        statement = select(func.min(Activity.activity_date)).where(
+            Activity.user_id == user_id, Activity.deleted_at.is_(None)
+        )
+        return self.db.scalar(statement)
+
+    def list_subjects(
         self, *, user_id: int, start_date: date, end_date: date
-    ) -> tuple[int, int, int, int]:
-        statement = select(
-            func.coalesce(
-                func.sum(
-                    case(
-                        (
-                            Activity.activity_type == ActivityType.STUDY,
-                            Activity.duration_minutes,
-                        ),
-                        else_=0,
-                    )
-                ),
-                0,
-            ),
-            func.coalesce(
-                func.sum(
-                    case(
-                        (
-                            Activity.activity_type == ActivityType.CODING,
-                            Activity.duration_minutes,
-                        ),
-                        else_=0,
-                    )
-                ),
-                0,
-            ),
-            func.coalesce(
-                func.sum(case((Activity.activity_type == ActivityType.STUDY, 1), else_=0)),
-                0,
-            ),
-            func.coalesce(
-                func.sum(case((Activity.activity_type == ActivityType.CODING, 1), else_=0)),
-                0,
-            ),
-        ).where(
+    ) -> list[CategoryTotals]:
+        return self._totals_by(Activity.subject, ActivityType.STUDY, user_id, start_date, end_date)
+
+    def list_languages(
+        self, *, user_id: int, start_date: date, end_date: date
+    ) -> list[CategoryTotals]:
+        return self._totals_by(
+            CodingDetails.language, ActivityType.CODING, user_id, start_date, end_date
+        )
+
+    def _totals_by(
+        self,
+        column: InstrumentedAttribute[str | None],
+        activity_type: ActivityType,
+        user_id: int,
+        start_date: date,
+        end_date: date,
+    ) -> list[CategoryTotals]:
+        minutes = func.sum(Activity.duration_minutes)
+        statement = (
+            select(column, minutes, func.coalesce(func.sum(CodingDetails.problems_solved), 0))
+            .select_from(Activity)
+            .outerjoin(CodingDetails, CodingDetails.activity_id == Activity.id)
+            .where(
+                *self._in_period(user_id, start_date, end_date),
+                Activity.activity_type == activity_type,
+                column.is_not(None),
+            )
+            .group_by(column)
+            .order_by(minutes.desc(), column)
+        )
+        # "SQL" and "sql" are one subject; keep the spelling with the most time.
+        merged: dict[str, CategoryTotals] = {}
+        for name, total, problems in self.db.execute(statement):
+            known = merged.get(name.lower())
+            merged[name.lower()] = CategoryTotals(
+                name=known.name if known else name,
+                minutes=int(total) + (known.minutes if known else 0),
+                problems_solved=int(problems) + (known.problems_solved if known else 0),
+            )
+        return sorted(merged.values(), key=lambda item: (-item.minutes, item.name.lower()))
+
+    @staticmethod
+    def _in_period(user_id: int, start_date: date, end_date: date) -> tuple:
+        return (
             Activity.user_id == user_id,
             Activity.deleted_at.is_(None),
             Activity.activity_date >= start_date,
             Activity.activity_date <= end_date,
         )
-        study_minutes, coding_minutes, study_count, coding_count = self.db.execute(statement).one()
-
-        return int(study_minutes), int(coding_minutes), int(study_count), int(coding_count)
-
-    def get_active_goals(self, *, user_id: int) -> list[Goal]:
-        statement = select(Goal).where(Goal.user_id == user_id, Goal.status == GoalStatus.ACTIVE)
-        return list(self.db.scalars(statement).all())
-
-    def get_goal_progress_totals(self, *, user_id: int) -> tuple[int, int, int]:
-        statement = (
-            select(
-                func.coalesce(func.sum(Activity.duration_minutes), 0),
-                func.count(Activity.id),
-                func.coalesce(func.sum(CodingDetails.problems_solved), 0),
-            )
-            .select_from(Activity)
-            .outerjoin(CodingDetails, CodingDetails.activity_id == Activity.id)
-            .where(Activity.user_id == user_id, Activity.deleted_at.is_(None))
-        )
-        total_minutes, total_sessions, total_problems = self.db.execute(statement).one()
-
-        return int(total_minutes), int(total_problems), int(total_sessions)

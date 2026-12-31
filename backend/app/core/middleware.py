@@ -1,5 +1,6 @@
 import threading
 import time
+import uuid
 from collections import deque
 
 from fastapi import FastAPI, Request, Response
@@ -7,6 +8,34 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
 from app.core.config import Settings
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class UnhandledErrorMiddleware(BaseHTTPMiddleware):
+    """Turns an unexpected exception into the usual JSON error.
+
+    Starlette's own fallback runs outside the CORS middleware, so browsers saw a
+    failed request with no readable response. The reference in the message is the
+    one in the log, and nothing about the failure itself is exposed.
+    """
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        try:
+            return await call_next(request)
+        except Exception:
+            reference = uuid.uuid4().hex[:8]
+            logger.exception(
+                "Unhandled error %s on %s %s", reference, request.method, request.url.path
+            )
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "success": False,
+                    "message": f"Something went wrong on our side. Reference: {reference}",
+                },
+            )
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):

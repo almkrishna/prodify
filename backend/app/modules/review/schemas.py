@@ -40,6 +40,7 @@ class WeeklyReviewResponse(BaseModel):
     generated_for: date
     current: PeriodStats
     previous: PeriodStats
+    previous_to_date: PeriodStats  # last week up to the same weekday, for a fair comparison
     consistency_status: Literal["achieved", "on_track", "at_risk", "missed"]
     target_days: int
     weeks_streak: int
@@ -62,6 +63,7 @@ class ReviewPrompt(BaseModel):
 class ReviewPromptsResponse(BaseModel):
     items: list[ReviewPrompt]
     total_due: int
+    next_due_date: date | None  # the next upcoming check when nothing is due
 
 
 class RecordReviewRequest(BaseModel):

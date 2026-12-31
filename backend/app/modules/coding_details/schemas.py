@@ -1,4 +1,9 @@
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
+
+from app.modules.activities.schemas import CodingDetailsResponse
+from app.shared.validation import http_url, single_line
+
+__all__ = ["CodingDetailsRequest", "CodingDetailsResponse"]
 
 
 class CodingDetailsRequest(BaseModel):
@@ -9,31 +14,12 @@ class CodingDetailsRequest(BaseModel):
     problems_solved: int = Field(default=0, ge=0, le=1000)
     repository_url: str | None = Field(default=None, max_length=2048)
 
-    @field_validator(
+    _single_line = field_validator(
         "language",
         "platform",
         "project_name",
         "problem_name",
         "repository_url",
         mode="before",
-    )
-    @classmethod
-    def normalize_text(cls, value: object) -> object:
-        if isinstance(value, str):
-            normalized = value.strip()
-            return normalized or None
-
-        return value
-
-
-class CodingDetailsResponse(BaseModel):
-    id: int
-    activity_id: int
-    language: str | None
-    platform: str | None
-    project_name: str | None
-    problem_name: str | None
-    problems_solved: int
-    repository_url: str | None
-
-    model_config = ConfigDict(from_attributes=True)
+    )(single_line)
+    _http_url = field_validator("repository_url")(http_url)

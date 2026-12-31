@@ -1,16 +1,23 @@
-from fastapi import FastAPI, Request
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.core.config import get_settings
-from app.core.logging import get_logger
+from app.core.config import APP_VERSION, get_settings
+from app.core.dependencies import database_session
+from app.core.logging import configure_logging, get_logger
 from app.core.middleware import (
     AuthRateLimitMiddleware,
     SecurityHeadersMiddleware,
     SlidingWindowRateLimiter,
+    UnhandledErrorMiddleware,
 )
 from app.modules.activities.router import router as activities_router
 from app.modules.analytics.router import router as analytics_router
@@ -25,8 +32,12 @@ from app.modules.settings.router import router as settings_router
 logger = get_logger(__name__)
 
 
+VALUE_ERROR_PREFIX = "Value error, "
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
+    configure_logging()
 
     if settings.is_production and settings.uses_default_secret:
         raise RuntimeError(
@@ -38,10 +49,11 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title=settings.app_name,
-        debug=settings.debug,
-        openapi_url=f"{settings.api_v1_prefix}/openapi.json" if settings.debug else None,
-        docs_url="/docs" if settings.debug else None,
-        redoc_url="/redoc" if settings.debug else None,
+        version=APP_VERSION,
+        debug=settings.debug_enabled,
+        openapi_url=f"{settings.api_v1_prefix}/openapi.json" if settings.debug_enabled else None,
+        docs_url="/docs" if settings.debug_enabled else None,
+        redoc_url="/redoc" if settings.debug_enabled else None,
     )
 
     rate_limiter = SlidingWindowRateLimiter(
@@ -51,7 +63,8 @@ def create_app() -> FastAPI:
     app.state.rate_limiter = rate_limiter
 
     # Middleware added last runs outermost. CORS is added last so that even
-    # 429/4xx responses carry CORS headers for the browser.
+    # 429/4xx/5xx responses carry CORS headers for the browser.
+    app.add_middleware(UnhandledErrorMiddleware)
     app.add_middleware(SecurityHeadersMiddleware, enable_hsts=settings.is_production)
     app.add_middleware(AuthRateLimitMiddleware, settings=settings, limiter=rate_limiter)
     if settings.allowed_hosts:
@@ -78,7 +91,8 @@ def create_app() -> FastAPI:
         errors: dict[str, str] = {}
         for error in exc.errors():
             location = [str(part) for part in error.get("loc", []) if part != "body"]
-            errors[".".join(location) or "request"] = error.get("msg", "Invalid value.")
+            message = str(error.get("msg", "Invalid value.")).removeprefix(VALUE_ERROR_PREFIX)
+            errors[".".join(location) or "request"] = message
         return JSONResponse(
             status_code=422,
             content={"success": False, "message": "Validation failed.", "errors": errors},
@@ -86,7 +100,18 @@ def create_app() -> FastAPI:
 
     @app.get("/health", tags=["Health"])
     def health() -> dict[str, str]:
-        return {"status": "ok"}
+        """Liveness. The service name lets tooling tell Prodify from another app on the port."""
+        return {"status": "ok", "service": "prodify", "version": APP_VERSION}
+
+    @app.get("/health/ready", tags=["Health"])
+    def ready(db: Annotated[Session, Depends(database_session)]) -> JSONResponse:
+        """Readiness: also proves the database answers."""
+        try:
+            db.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            logger.exception("Readiness check failed")
+            return JSONResponse(status_code=503, content={"status": "database unavailable"})
+        return JSONResponse(content={"status": "ready"})
 
     app.include_router(auth_router, prefix=settings.api_v1_prefix)
     app.include_router(activities_router, prefix=settings.api_v1_prefix)

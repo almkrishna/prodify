@@ -44,7 +44,7 @@ backend/.env.*
 
 # Local databases and test artifacts
 backend/*.db
-backend/*.db-journal
+backend/*.db-*
 e2e-screenshots/
 
 # Machine-local tooling state

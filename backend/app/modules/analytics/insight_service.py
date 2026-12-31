@@ -1,238 +1,212 @@
-from datetime import date, timedelta
+from calendar import day_name
+from datetime import date
 
-from app.modules.analytics.repository import AnalyticsRepository
+from app.modules.analytics.periods import Period
+from app.modules.analytics.repository import AnalyticsRepository, CategoryTotals, DayTotals
 from app.modules.analytics.schemas import AnalyticsSummary, Insight, InsightsResponse
 from app.modules.analytics.streak_service import StreakService
-from app.shared.progress import ProgressCalculator
+from app.modules.goals.schemas import GoalProgressSummary
+
+MIN_NOTABLE_CHANGE = 5  # percent; anything smaller is noise
+
+
+def _days(count: int) -> str:
+    return f"{count} day" if count == 1 else f"{count} days"
+
+
+def _duration(minutes: int) -> str:
+    hours, rest = divmod(minutes, 60)
+    if not hours:
+        return f"{rest}m"
+    return f"{hours}h {rest}m" if rest else f"{hours}h"
+
+
+def _change(current: int, previous: int) -> float | None:
+    """Percentage change, or None when there is nothing to compare with."""
+    if previous == 0:
+        return None
+    return round((current - previous) / previous * 100, 1)
 
 
 class InsightService:
+    """Turns totals into plain sentences. Says nothing where there is no data."""
+
     def __init__(self, analytics_repository: AnalyticsRepository) -> None:
         self.repository = analytics_repository
 
     def generate_insights(
-        self, *, user_id: int, start_date: date, end_date: date
+        self,
+        *,
+        user_id: int,
+        period: Period,
+        previous: Period | None,
+        today: date,
+        goal_summary: GoalProgressSummary | None,
     ) -> InsightsResponse:
-        current_stats = self.repository.get_activity_stats(
-            user_id=user_id, start_date=start_date, end_date=end_date
+        days = self._day_totals(user_id, period)
+        earlier = self._day_totals(user_id, previous) if previous else []
+        subjects = self.repository.list_subjects(
+            user_id=user_id, start_date=period.start, end_date=period.end
         )
-        activity_dates = self.repository.get_activity_dates(user_id=user_id)
-        heatmap_data = self.repository.get_heatmap_data(
-            user_id=user_id, start_date=start_date, end_date=end_date
+        languages = self.repository.list_languages(
+            user_id=user_id, start_date=period.start, end_date=period.end
         )
-        date_minutes = dict(heatmap_data)
-        current_streak, longest_streak = StreakService.calculate_streaks(
-            activity_dates=activity_dates,
-            today=end_date,
-        )
-        productive_day = StreakService.get_most_productive_day(
-            activity_dates=[row_date for row_date, _ in heatmap_data],
-            date_minutes=date_minutes,
-        )
-        subject_data = self.repository.get_subject_distribution(
-            user_id=user_id, start_date=start_date, end_date=end_date
+        summary = self._summarize(
+            days=days,
+            earlier=earlier,
+            subjects=subjects,
+            activity_dates=self.repository.list_activity_dates(user_id=user_id),
+            today=today,
         )
 
-        summary = AnalyticsSummary(
-            current_streak=current_streak,
-            longest_streak=longest_streak,
-            average_study_session_hours=self._average_hours(current_stats[0], current_stats[2]),
-            average_coding_session_hours=self._average_hours(current_stats[1], current_stats[3]),
-            most_productive_day=productive_day.strftime("%A") if productive_day else None,
-            most_studied_subject=subject_data[0][0] if subject_data else None,
-        )
-
-        insights: list[Insight] = []
-        insights.extend(self._trend_insights(user_id, start_date, end_date, current_stats))
-        insights.extend(self._streak_insights(summary))
-        insights.extend(self._session_insights(summary))
-        insights.extend(self._subject_insights(subject_data))
-        insights.extend(self._language_insights(user_id, start_date, end_date))
-        insights.extend(self._goal_insights(user_id=user_id))
-
+        insights = [
+            *self._trend_insights(days, earlier),
+            *self._habit_insights(summary),
+            *self._focus_insights(subjects, languages),
+        ]
+        if goal_summary is not None:
+            count = goal_summary.active_goals
+            insights.append(
+                Insight(
+                    type="goal",
+                    title="Goal progress",
+                    description=(
+                        f"Your active goal is {goal_summary.completed:.0f}% complete."
+                        if count == 1
+                        else f"Your {count} active goals are {goal_summary.completed:.0f}% "
+                        "complete on average."
+                    ),
+                    value=f"{goal_summary.completed:.0f}%",
+                )
+            )
         return InsightsResponse(items=insights, summary=summary)
 
-    def _trend_insights(
-        self,
-        user_id: int,
-        start_date: date,
-        end_date: date,
-        current_stats: tuple[int, int, int, int],
-    ) -> list[Insight]:
-        period_days = (end_date - start_date).days + 1
-        prev_start = start_date - timedelta(days=period_days)
-        prev_end = start_date - timedelta(days=1)
-
-        prev_stats = self.repository.get_activity_stats(
-            user_id=user_id, start_date=prev_start, end_date=prev_end
+    def _day_totals(self, user_id: int, period: Period) -> list[DayTotals]:
+        return self.repository.list_day_totals(
+            user_id=user_id, start_date=period.start, end_date=period.end
         )
 
+    @staticmethod
+    def _summarize(
+        *,
+        days: list[DayTotals],
+        earlier: list[DayTotals],
+        subjects: list[CategoryTotals],
+        activity_dates: list[date],
+        today: date,
+    ) -> AnalyticsSummary:
+        def total(field: str) -> int:
+            return sum(getattr(day, field) for day in days)
+
+        def average_hours(minutes: int, sessions: int) -> float:
+            return round(minutes / sessions / 60, 2) if sessions else 0
+
+        current_streak, longest_streak = StreakService.calculate_streaks(
+            activity_dates=activity_dates, today=today
+        )
+        best_weekday = StreakService.best_weekday({day.day: day.total_minutes for day in days})
+        return AnalyticsSummary(
+            total_minutes=total("total_minutes"),
+            study_minutes=total("study_minutes"),
+            coding_minutes=total("coding_minutes"),
+            sessions=total("sessions"),
+            days_active=len(days),
+            problems_solved=total("problems_solved"),
+            change_percentage=_change(
+                total("total_minutes"), sum(day.total_minutes for day in earlier)
+            ),
+            current_streak=current_streak,
+            longest_streak=longest_streak,
+            average_study_session_hours=average_hours(
+                total("study_minutes"), total("study_sessions")
+            ),
+            average_coding_session_hours=average_hours(
+                total("coding_minutes"), total("coding_sessions")
+            ),
+            most_productive_day=day_name[best_weekday] if best_weekday is not None else None,
+            most_studied_subject=subjects[0].name if subjects else None,
+        )
+
+    @staticmethod
+    def _trend_insights(days: list[DayTotals], earlier: list[DayTotals]) -> list[Insight]:
         insights = []
-        study_change = self._calc_change(current_stats[0], prev_stats[0])
-        if study_change != 0:
-            direction = "increased" if study_change > 0 else "decreased"
+        for label, field in (("Study", "study_minutes"), ("Coding", "coding_minutes")):
+            now, before = (sum(getattr(d, field) for d in rows) for rows in (days, earlier))
+            change = _change(now, before)
+            if change is None or abs(change) < MIN_NOTABLE_CHANGE:
+                continue
             insights.append(
                 Insight(
                     type="trend",
-                    title="Study Trend",
-                    description=f"Study hours {direction} by {abs(study_change)}% "
-                    f"compared to previous period.",
-                    value=f"{study_change:+.1f}%",
+                    title=f"{label} time is {'up' if change > 0 else 'down'}",
+                    description=(
+                        f"{_duration(now)} against {_duration(before)} in the period before."
+                    ),
+                    value=f"{change:+.0f}%",
                 )
             )
-
-        coding_change = self._calc_change(current_stats[1], prev_stats[1])
-        if coding_change != 0:
-            direction = "increased" if coding_change > 0 else "decreased"
-            insights.append(
-                Insight(
-                    type="trend",
-                    title="Coding Trend",
-                    description=f"Coding hours {direction} by {abs(coding_change)}% "
-                    f"compared to previous period.",
-                    value=f"{coding_change:+.1f}%",
-                )
-            )
-
         return insights
 
     @staticmethod
-    def _streak_insights(summary: AnalyticsSummary) -> list[Insight]:
-        return [
-            Insight(
-                type="streak",
-                title="Current Streak",
-                description=f"Current streak is {summary.current_streak} days.",
-                value=f"{summary.current_streak}d",
-            ),
-            Insight(
-                type="streak",
-                title="Longest Streak",
-                description=f"Longest streak is {summary.longest_streak} days.",
-                value=f"{summary.longest_streak}d",
-            ),
-            Insight(
-                type="weekday",
-                title="Most Productive Weekday",
-                description=(
-                    f"Most productive weekday is {summary.most_productive_day}."
-                    if summary.most_productive_day
-                    else "No productive weekday available yet."
-                ),
-                value=summary.most_productive_day,
-            ),
-        ]
-
-    @staticmethod
-    def _session_insights(summary: AnalyticsSummary) -> list[Insight]:
-        return [
-            Insight(
-                type="session",
-                title="Average Study Session",
-                description=(
-                    f"Average study session is {summary.average_study_session_hours} hours."
-                ),
-                value=f"{summary.average_study_session_hours}h",
-            ),
-            Insight(
-                type="session",
-                title="Average Coding Session",
-                description=(
-                    f"Average coding session is {summary.average_coding_session_hours} hours."
-                ),
-                value=f"{summary.average_coding_session_hours}h",
-            ),
-        ]
-
-    @staticmethod
-    def _subject_insights(subject_data: list[tuple[str, int]]) -> list[Insight]:
-        if subject_data:
-            top_subject = subject_data[0][0]
-            total = sum(m for _, m in subject_data)
-            percentage = (subject_data[0][1] / total * 100) if total > 0 else 0
-            return [
+    def _habit_insights(summary: AnalyticsSummary) -> list[Insight]:
+        insights = []
+        if summary.current_streak > 1:
+            is_record = summary.current_streak == summary.longest_streak
+            insights.append(
                 Insight(
-                    type="subject",
-                    title="Most Studied Subject",
-                    description=f"{top_subject} accounts for {percentage:.1f}% of study time.",
-                    value=top_subject,
+                    type="streak",
+                    title="On a streak",
+                    description=(
+                        "This is your longest run so far."
+                        if is_record
+                        else f"Your record is {_days(summary.longest_streak)}."
+                    ),
+                    value=_days(summary.current_streak),
                 )
-            ]
-
-        return [
-            Insight(
-                type="subject",
-                title="No Study Data",
-                description="No study sessions logged yet.",
-                value=None,
             )
-        ]
-
-    def _language_insights(self, user_id: int, start_date: date, end_date: date) -> list[Insight]:
-        language_data = self.repository.get_language_distribution(
-            user_id=user_id, start_date=start_date, end_date=end_date
-        )
-
-        if language_data:
-            top_language = language_data[0][0]
-            return [
+        # A "best weekday" from a single day says nothing about a habit.
+        if summary.most_productive_day and summary.days_active > 1:
+            insights.append(
                 Insight(
-                    type="language",
-                    title="Most Used Language",
-                    description=f"{top_language} is your primary coding language.",
-                    value=top_language,
+                    type="weekday",
+                    title="Best weekday",
+                    description=f"You log the most time on {summary.most_productive_day}s.",
+                    value=summary.most_productive_day,
                 )
-            ]
-
-        return [
-            Insight(
-                type="language",
-                title="No Coding Data",
-                description="No coding sessions logged yet.",
-                value=None,
             )
-        ]
-
-    def _goal_insights(self, *, user_id: int) -> list[Insight]:
-        active_goals = self.repository.get_active_goals(user_id=user_id)
-        if not active_goals:
-            return [
+        if summary.sessions:
+            average = round(summary.total_minutes / summary.sessions)
+            insights.append(
                 Insight(
-                    type="goal",
-                    title="Goal Completion",
-                    description="No active goals to summarize.",
-                    value=None,
+                    type="session",
+                    title="Typical session",
+                    description=(
+                        f"Averaged over {summary.sessions} "
+                        f"{'session' if summary.sessions == 1 else 'sessions'} in this period."
+                    ),
+                    value=_duration(average),
                 )
-            ]
-
-        total_minutes, total_problems, total_sessions = self.repository.get_goal_progress_totals(
-            user_id=user_id
-        )
-        completion = ProgressCalculator.calculate_average_completion(
-            goals=active_goals,
-            total_minutes=total_minutes,
-            total_problems=total_problems,
-            total_sessions=total_sessions,
-        )
-        completion_value = completion or 0
-
-        return [
-            Insight(
-                type="goal",
-                title="Goal Completion",
-                description=f"Active goals are {completion_value:.1f}% complete on average.",
-                value=f"{completion_value:.1f}%",
             )
-        ]
+        return insights
 
     @staticmethod
-    def _calc_change(current: int, previous: int) -> float:
-        if previous == 0:
-            return 100.0 if current > 0 else 0.0
-        return round((current - previous) / previous * 100, 1)
-
-    @staticmethod
-    def _average_hours(total_minutes: int, session_count: int) -> float:
-        if session_count == 0:
-            return 0
-        return round((total_minutes / session_count) / 60, 2)
+    def _focus_insights(
+        subjects: list[CategoryTotals], languages: list[CategoryTotals]
+    ) -> list[Insight]:
+        insights = []
+        for kind, title, noun, items in (
+            ("subject", "Top subject", "study time with a subject", subjects),
+            ("language", "Top language", "coding time with a language", languages),
+        ):
+            total = sum(item.minutes for item in items)
+            if total:
+                share = items[0].minutes / total * 100
+                insights.append(
+                    Insight(
+                        type=kind,
+                        title=title,
+                        description=f"{share:.0f}% of your {noun}.",
+                        value=items[0].name,
+                    )
+                )
+        return insights

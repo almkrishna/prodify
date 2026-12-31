@@ -3,7 +3,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import database_session, get_current_user
+from app.core.dependencies import (
+    AuthenticatedSession,
+    database_session,
+    get_current_session,
+    get_current_user,
+)
 from app.modules.auth.models import User
 from app.modules.auth.repository import UserRepository
 from app.modules.auth.schemas import (
@@ -42,6 +47,15 @@ def login(
 ) -> ApiSuccessResponse[AuthTokenResponse]:
     session = auth_service.login(email=payload.email, password=payload.password)
     return ApiSuccessResponse(data=session)
+
+
+@router.post("/refresh", response_model=ApiSuccessResponse[AuthTokenResponse])
+def refresh(
+    session: Annotated[AuthenticatedSession, Depends(get_current_session)],
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
+) -> ApiSuccessResponse[AuthTokenResponse]:
+    renewed = auth_service.renew(user=session.user, signed_in_at=session.signed_in_at)
+    return ApiSuccessResponse(data=renewed)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

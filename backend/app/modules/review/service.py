@@ -1,11 +1,17 @@
 from collections import Counter
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from fastapi import HTTPException, status
 
 from app.modules.activities.models import Activity, ActivityReview, ActivityType
 from app.modules.auth.models import User
 from app.modules.review.repository import ReviewRepository
+from app.modules.review.schedule import (
+    LOOKBACK_DAYS,
+    RecallAnswer,
+    ScheduledCheck,
+    next_check,
+)
 from app.modules.review.schemas import (
     PeriodStats,
     RecordReviewRequest,
@@ -17,11 +23,10 @@ from app.modules.review.schemas import (
     WeeklyReviewResponse,
 )
 from app.shared.consistency import calculate_weekly_consistency
-from app.shared.dates import today_in_timezone, week_bounds
+from app.shared.dates import local_date, today_in_timezone, week_bounds
 
-REVIEW_STAGES: tuple[int, ...] = (3, 7, 30)
-PROMPT_GRACE_DAYS = 14  # stop nagging about a stage this long after it was due
 MAX_PROMPTS = 8
+MIN_DAYS_FOR_TREND = 2  # full days of the week needed before judging it against the last
 
 
 class ReviewService:
@@ -51,12 +56,19 @@ class ReviewService:
 
         current = self._period_stats(current_activities, week_start, week_end)
         previous = self._period_stats(previous_activities, prev_start, prev_end)
+        same_day_last_week = today - timedelta(days=7)
+        previous_to_date = self._period_stats(
+            [a for a in previous_activities if a.activity_date <= same_day_last_week],
+            prev_start,
+            same_day_last_week,
+        )
         best_start_hour = self._best_start_hour(recent_activities)
 
         suggestions = self._build_suggestions(
             current=current,
             previous=previous,
             current_activities=current_activities,
+            previous_activities=previous_activities,
             recent_activities=recent_activities,
             consistency_status=consistency.status,
             days_active=consistency.days_active,
@@ -82,6 +94,7 @@ class ReviewService:
             generated_for=today,
             current=current,
             previous=previous,
+            previous_to_date=previous_to_date,
             consistency_status=consistency.status,
             target_days=consistency.target_days,
             weeks_streak=consistency.weeks_streak,
@@ -122,10 +135,51 @@ class ReviewService:
 
     @staticmethod
     def _best_start_hour(activities: list[Activity]) -> int | None:
-        if len(activities) < 3:
-            return None
+        """The usual start hour, only when there really is one."""
         hours = Counter(a.start_time.hour for a in activities)
-        return hours.most_common(1)[0][0]
+        if not hours:
+            return None
+        hour, count = hours.most_common(1)[0]
+        return hour if count >= 3 and count / len(activities) >= 0.3 else None
+
+    @staticmethod
+    def _trend_suggestion(
+        current_activities: list[Activity], previous_activities: list[Activity], today: date
+    ) -> Suggestion | None:
+        """Compare finished days only: a week is not behind because today is Tuesday."""
+        full_days = today.weekday()
+        if full_days < MIN_DAYS_FOR_TREND:
+            return None
+
+        def minutes_so_far(activities: list[Activity]) -> int:
+            return sum(
+                a.duration_minutes for a in activities if a.activity_date.weekday() < full_days
+            )
+
+        current = minutes_so_far(current_activities)
+        previous = minutes_so_far(previous_activities)
+        if previous == 0:
+            return None
+        if current < previous * 0.7:
+            drop = round((1 - current / previous) * 100)
+            return Suggestion(
+                kind="trend",
+                title=f"Hours are down {drop}% on this point last week",
+                description=(
+                    "That is information, not a verdict. One session today restores the "
+                    "habit faster than planning a big catch-up block."
+                ),
+            )
+        if current > previous * 1.3:
+            return Suggestion(
+                kind="trend",
+                title="Ahead of last week",
+                description=(
+                    "You have logged more than at this point last week. Protect the routine "
+                    "that produced it rather than pushing even harder."
+                ),
+            )
+        return None
 
     def _build_suggestions(
         self,
@@ -133,6 +187,7 @@ class ReviewService:
         current: PeriodStats,
         previous: PeriodStats,
         current_activities: list[Activity],
+        previous_activities: list[Activity],
         recent_activities: list[Activity],
         consistency_status: str,
         days_active: int,
@@ -161,7 +216,8 @@ class ReviewService:
                     kind="consistency",
                     title=f"{needed} more {'day' if needed == 1 else 'days'} to hit your target",
                     description=(
-                        f"You have {days_remaining} days left this week. "
+                        f"You have {days_remaining} "
+                        f"{'day' if days_remaining == 1 else 'days'} left this week. "
                         "A focused 20-minute session counts as a day."
                     ),
                     action_label="Log a session",
@@ -195,29 +251,9 @@ class ReviewService:
                 )
             )
 
-        if previous.total_hours > 0 and current.total_hours < previous.total_hours * 0.7:
-            drop = round((1 - current.total_hours / previous.total_hours) * 100)
-            suggestions.append(
-                Suggestion(
-                    kind="trend",
-                    title=f"Hours are down {drop}% from last week",
-                    description=(
-                        "That is information, not a verdict. One session today restores the "
-                        "habit faster than planning a big catch-up block."
-                    ),
-                )
-            )
-        elif previous.total_hours > 0 and current.total_hours > previous.total_hours * 1.3:
-            suggestions.append(
-                Suggestion(
-                    kind="trend",
-                    title="Strong week compared to last",
-                    description=(
-                        "Hours are up noticeably. Protect the routine that produced it rather "
-                        "than pushing even harder."
-                    ),
-                )
-            )
+        trend = self._trend_suggestion(current_activities, previous_activities, today)
+        if trend is not None:
+            suggestions.append(trend)
 
         display_names: dict[str, str] = {}
         study_counts: Counter[str] = Counter()
@@ -259,9 +295,9 @@ class ReviewService:
                     kind="rhythm",
                     title="Fewer marathons, more days",
                     description=(
-                        "Your week is built on a few long sessions. Research on self-taught "
-                        "learners is consistent: 25 to 45 minute sessions survive busy weeks, "
-                        "two-hour blocks disappear."
+                        "Your week is built on a few long sessions. Splitting one of them "
+                        "into 30-minute sessions on different days gets you closer to your "
+                        "target for the same time."
                     ),
                 )
             )
@@ -344,41 +380,26 @@ class ReviewService:
 
     def list_due_prompts(self, *, user: User, today: date | None = None) -> list[ReviewPrompt]:
         today = today or today_in_timezone(user.timezone)
-        earliest = today - timedelta(days=max(REVIEW_STAGES) + PROMPT_GRACE_DAYS)
-        latest = today - timedelta(days=min(REVIEW_STAGES))
-        activities = self.repository.list_takeaway_activities(
-            user_id=user.id, start_date=earliest, end_date=latest
-        )
-
-        prompts: list[ReviewPrompt] = []
-        for activity in activities:
-            reviewed_stages = {review.stage_days for review in activity.reviews}
-            for stage in REVIEW_STAGES:
-                due_date = activity.activity_date + timedelta(days=stage)
-                if due_date > today or stage in reviewed_stages:
-                    continue
-                if (today - due_date).days > PROMPT_GRACE_DAYS:
-                    continue
-                prompts.append(
-                    ReviewPrompt(
-                        activity_id=activity.id,
-                        activity_name=activity.activity_name,
-                        subject=activity.subject,
-                        topic=activity.topic,
-                        takeaway=activity.takeaway or "",
-                        activity_date=activity.activity_date,
-                        stage_days=stage,  # type: ignore[arg-type]
-                        due_date=due_date,
-                    )
-                )
-                break  # one stage per activity at a time, earliest first
-
-        prompts.sort(key=lambda prompt: prompt.due_date)
-        return prompts
+        return [
+            self._to_prompt(activity, check)
+            for activity, check in self._schedule(user=user, today=today)
+            if check.due_date <= today
+        ]
 
     def get_prompts(self, *, user: User) -> ReviewPromptsResponse:
-        prompts = self.list_due_prompts(user=user)
-        return ReviewPromptsResponse(items=prompts[:MAX_PROMPTS], total_due=len(prompts))
+        today = today_in_timezone(user.timezone)
+        schedule = self._schedule(user=user, today=today)
+        due = [
+            self._to_prompt(activity, check)
+            for activity, check in schedule
+            if check.due_date <= today
+        ]
+        upcoming = [check.due_date for _, check in schedule if check.due_date > today]
+        return ReviewPromptsResponse(
+            items=due[:MAX_PROMPTS],
+            total_due=len(due),
+            next_due_date=min(upcoming, default=None),
+        )
 
     def record_review(self, *, user: User, payload: RecordReviewRequest) -> ReviewRecordResponse:
         activity = self.repository.get_owned_activity(
@@ -390,10 +411,12 @@ class ReviewService:
                 detail="Activity with a takeaway not found.",
             )
 
-        if self.repository.get_review(activity_id=activity.id, stage_days=payload.stage_days):
+        today = today_in_timezone(user.timezone)
+        check = self._next_check(activity, user=user, today=today)
+        if check is None or check.due_date > today or check.stage_days != payload.stage_days:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="This review stage has already been recorded.",
+                detail="This recall check has already been answered.",
             )
 
         review = ActivityReview(
@@ -404,3 +427,43 @@ class ReviewService:
         )
         created = self.repository.create_review(review)
         return ReviewRecordResponse.model_validate(created)
+
+    def _schedule(self, *, user: User, today: date) -> list[tuple[Activity, ScheduledCheck]]:
+        """Every takeaway with a check due or coming up, soonest first."""
+        activities = self.repository.list_takeaway_activities(
+            user_id=user.id,
+            learned_since=today - timedelta(days=LOOKBACK_DAYS),
+            # One spare day covers the gap between UTC timestamps and local dates.
+            reviewed_since=datetime.now(UTC) - timedelta(days=LOOKBACK_DAYS + 1),
+        )
+        schedule = [
+            (activity, check)
+            for activity in activities
+            if (check := self._next_check(activity, user=user, today=today)) is not None
+        ]
+        return sorted(schedule, key=lambda item: (item[1].due_date, item[0].id))
+
+    @staticmethod
+    def _next_check(activity: Activity, *, user: User, today: date) -> ScheduledCheck | None:
+        answers = [
+            RecallAnswer(
+                stage_days=review.stage_days,
+                rating=review.recall_rating,
+                answered_on=local_date(review.reviewed_at, user.timezone),
+            )
+            for review in sorted(activity.reviews, key=lambda r: (r.reviewed_at, r.id))
+        ]
+        return next_check(learned_on=activity.activity_date, answers=answers, today=today)
+
+    @staticmethod
+    def _to_prompt(activity: Activity, check: ScheduledCheck) -> ReviewPrompt:
+        return ReviewPrompt(
+            activity_id=activity.id,
+            activity_name=activity.activity_name,
+            subject=activity.subject,
+            topic=activity.topic,
+            takeaway=activity.takeaway or "",
+            activity_date=activity.activity_date,
+            stage_days=check.stage_days,  # type: ignore[arg-type]
+            due_date=check.due_date,
+        )

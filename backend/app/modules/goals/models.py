@@ -42,6 +42,9 @@ class Goal(Base):
         nullable=False,
     )
     target_value: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Scope: only sessions on this subject / from this day count. NULL = no limit.
+    subject: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     deadline: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     status: Mapped[GoalStatus] = mapped_column(
         Enum(

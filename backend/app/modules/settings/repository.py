@@ -23,7 +23,7 @@ class SettingsRepository:
     def list_export_activities(self, *, user_id: int) -> list[Activity]:
         statement = (
             select(Activity)
-            .options(selectinload(Activity.coding_details))
+            .options(selectinload(Activity.coding_details), selectinload(Activity.reviews))
             .where(Activity.user_id == user_id, Activity.deleted_at.is_(None))
             .order_by(Activity.activity_date.asc(), Activity.start_time.asc())
         )

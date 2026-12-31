@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import database_session, get_current_user
+from app.modules.analytics.periods import AnalyticsRange
+from app.modules.analytics.repository import AnalyticsRepository
 from app.modules.analytics.schemas import (
     CodingAnalyticsResponse,
     ComparisonAnalyticsResponse,
@@ -15,6 +17,8 @@ from app.modules.analytics.schemas import (
 )
 from app.modules.analytics.service import AnalyticsService
 from app.modules.auth.models import User
+from app.modules.goals.repository import GoalRepository
+from app.modules.goals.service import GoalService
 from app.shared.schemas import ApiSuccessResponse
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
@@ -23,19 +27,17 @@ router = APIRouter(prefix="/analytics", tags=["Analytics"])
 def get_analytics_service(
     db: Annotated[Session, Depends(database_session)],
 ) -> AnalyticsService:
-    from app.modules.analytics.repository import AnalyticsRepository
-
-    return AnalyticsService(AnalyticsRepository(db))
+    return AnalyticsService(AnalyticsRepository(db), GoalService(GoalRepository(db)))
 
 
 @router.get("/study", response_model=ApiSuccessResponse[StudyAnalyticsResponse])
 def get_study_analytics(
     current_user: Annotated[User, Depends(get_current_user)],
     analytics_service: Annotated[AnalyticsService, Depends(get_analytics_service)],
-    range_param: str = Query(default="7d", alias="range"),
+    range_name: Annotated[AnalyticsRange, Query(alias="range")] = "7d",
 ) -> ApiSuccessResponse[StudyAnalyticsResponse]:
     return ApiSuccessResponse(
-        data=analytics_service.get_study_analytics(user_id=current_user.id, range_param=range_param)
+        data=analytics_service.get_study_analytics(user=current_user, range_name=range_name)
     )
 
 
@@ -43,12 +45,10 @@ def get_study_analytics(
 def get_coding_analytics(
     current_user: Annotated[User, Depends(get_current_user)],
     analytics_service: Annotated[AnalyticsService, Depends(get_analytics_service)],
-    range_param: str = Query(default="7d", alias="range"),
+    range_name: Annotated[AnalyticsRange, Query(alias="range")] = "7d",
 ) -> ApiSuccessResponse[CodingAnalyticsResponse]:
     return ApiSuccessResponse(
-        data=analytics_service.get_coding_analytics(
-            user_id=current_user.id, range_param=range_param
-        )
+        data=analytics_service.get_coding_analytics(user=current_user, range_name=range_name)
     )
 
 
@@ -56,10 +56,10 @@ def get_coding_analytics(
 def get_comparison(
     current_user: Annotated[User, Depends(get_current_user)],
     analytics_service: Annotated[AnalyticsService, Depends(get_analytics_service)],
-    range_param: str = Query(default="7d", alias="range"),
+    range_name: Annotated[AnalyticsRange, Query(alias="range")] = "7d",
 ) -> ApiSuccessResponse[ComparisonAnalyticsResponse]:
     return ApiSuccessResponse(
-        data=analytics_service.get_comparison(user_id=current_user.id, range_param=range_param)
+        data=analytics_service.get_comparison(user=current_user, range_name=range_name)
     )
 
 
@@ -67,12 +67,10 @@ def get_comparison(
 def get_subject_distribution(
     current_user: Annotated[User, Depends(get_current_user)],
     analytics_service: Annotated[AnalyticsService, Depends(get_analytics_service)],
-    range_param: str = Query(default="7d", alias="range"),
+    range_name: Annotated[AnalyticsRange, Query(alias="range")] = "7d",
 ) -> ApiSuccessResponse[SubjectDistributionResponse]:
     return ApiSuccessResponse(
-        data=analytics_service.get_subject_distribution(
-            user_id=current_user.id, range_param=range_param
-        )
+        data=analytics_service.get_subject_distribution(user=current_user, range_name=range_name)
     )
 
 
@@ -80,12 +78,10 @@ def get_subject_distribution(
 def get_language_distribution(
     current_user: Annotated[User, Depends(get_current_user)],
     analytics_service: Annotated[AnalyticsService, Depends(get_analytics_service)],
-    range_param: str = Query(default="7d", alias="range"),
+    range_name: Annotated[AnalyticsRange, Query(alias="range")] = "7d",
 ) -> ApiSuccessResponse[LanguageDistributionResponse]:
     return ApiSuccessResponse(
-        data=analytics_service.get_language_distribution(
-            user_id=current_user.id, range_param=range_param
-        )
+        data=analytics_service.get_language_distribution(user=current_user, range_name=range_name)
     )
 
 
@@ -93,10 +89,10 @@ def get_language_distribution(
 def get_heatmap(
     current_user: Annotated[User, Depends(get_current_user)],
     analytics_service: Annotated[AnalyticsService, Depends(get_analytics_service)],
-    range_param: str = Query(default="year", alias="range"),
+    range_name: Annotated[AnalyticsRange, Query(alias="range")] = "12m",
 ) -> ApiSuccessResponse[HeatmapResponse]:
     return ApiSuccessResponse(
-        data=analytics_service.get_heatmap(user_id=current_user.id, range_param=range_param)
+        data=analytics_service.get_heatmap(user=current_user, range_name=range_name)
     )
 
 
@@ -104,8 +100,8 @@ def get_heatmap(
 def get_insights(
     current_user: Annotated[User, Depends(get_current_user)],
     analytics_service: Annotated[AnalyticsService, Depends(get_analytics_service)],
-    range_param: str = Query(default="7d", alias="range"),
+    range_name: Annotated[AnalyticsRange, Query(alias="range")] = "7d",
 ) -> ApiSuccessResponse[InsightsResponse]:
     return ApiSuccessResponse(
-        data=analytics_service.get_insights(user_id=current_user.id, range_param=range_param)
+        data=analytics_service.get_insights(user=current_user, range_name=range_name)
     )

@@ -1,6 +1,6 @@
-from datetime import date
+from datetime import date, datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.modules.activities.models import Activity, ActivityReview
@@ -36,8 +36,9 @@ class ReviewRepository:
         return list(self.db.scalars(statement).all())
 
     def list_takeaway_activities(
-        self, *, user_id: int, start_date: date, end_date: date
+        self, *, user_id: int, learned_since: date, reviewed_since: datetime
     ) -> list[Activity]:
+        """Sessions with a takeaway that may still have a recall check coming."""
         statement = (
             select(Activity)
             .options(selectinload(Activity.reviews))
@@ -45,10 +46,12 @@ class ReviewRepository:
                 Activity.user_id == user_id,
                 Activity.deleted_at.is_(None),
                 Activity.takeaway.is_not(None),
-                Activity.activity_date >= start_date,
-                Activity.activity_date <= end_date,
+                or_(
+                    Activity.activity_date >= learned_since,
+                    # A forgotten takeaway restarts its schedule however old it is.
+                    Activity.reviews.any(ActivityReview.reviewed_at >= reviewed_since),
+                ),
             )
-            .order_by(Activity.activity_date.desc())
         )
         return list(self.db.scalars(statement).all())
 
@@ -61,13 +64,6 @@ class ReviewRepository:
                 Activity.user_id == user_id,
                 Activity.deleted_at.is_(None),
             )
-        )
-        return self.db.scalar(statement)
-
-    def get_review(self, *, activity_id: int, stage_days: int) -> ActivityReview | None:
-        statement = select(ActivityReview).where(
-            ActivityReview.activity_id == activity_id,
-            ActivityReview.stage_days == stage_days,
         )
         return self.db.scalar(statement)
 

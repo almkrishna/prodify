@@ -58,7 +58,7 @@ class CodingDetailsService:
 
         if activity.activity_type != ActivityType.CODING:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail="Coding details can only be attached to Coding activities.",
             )
 

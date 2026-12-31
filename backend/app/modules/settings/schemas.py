@@ -1,14 +1,14 @@
-import re
 from datetime import date, datetime, time
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
+from app.core.security import validate_password_strength
 from app.modules.activities.models import ActivityType
 from app.modules.goals.models import GoalStatus, GoalType
+from app.shared.validation import GITHUB_USERNAME_PATTERN
 
 ThemePreference = Literal["dark", "system"]
-GITHUB_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -30,12 +30,8 @@ class PasswordChangeRequest(BaseModel):
 
     @field_validator("new_password")
     @classmethod
-    def validate_password_strength(cls, value: str) -> str:
-        if value.strip() != value:
-            raise ValueError("Password cannot start or end with spaces.")
-        if value.isdigit() or value.isalpha():
-            raise ValueError("Password must mix letters with numbers or symbols.")
-        return value
+    def validate_new_password(cls, value: str) -> str:
+        return validate_password_strength(value)
 
     @model_validator(mode="after")
     def validate_passwords(self) -> "PasswordChangeRequest":
@@ -110,6 +106,14 @@ class ExportCodingDetails(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ExportRecallReview(BaseModel):
+    stage_days: int
+    recall_rating: int
+    reviewed_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class ExportActivity(BaseModel):
     id: int
     activity_type: ActivityType
@@ -126,6 +130,7 @@ class ExportActivity(BaseModel):
     focus_rating: int | None
     source: str
     coding_details: ExportCodingDetails | None
+    reviews: list[ExportRecallReview]
     created_at: datetime
     updated_at: datetime
 
@@ -138,6 +143,8 @@ class ExportGoal(BaseModel):
     description: str | None
     goal_type: GoalType
     target_value: int
+    subject: str | None
+    start_date: date | None
     deadline: date | None
     status: GoalStatus
     created_at: datetime

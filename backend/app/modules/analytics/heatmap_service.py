@@ -1,58 +1,38 @@
-from datetime import date
+from datetime import timedelta
 
+from app.modules.analytics.periods import Period
 from app.modules.analytics.repository import AnalyticsRepository
 from app.modules.analytics.schemas import HeatmapPoint, HeatmapResponse
+
+# Fixed steps rather than a share of the best day: one marathon must not fade
+# every other day, and a colour should mean the same thing next month.
+LEVEL_MINUTES = (1, 30, 60, 120)
 
 
 class HeatmapService:
     def __init__(self, analytics_repository: AnalyticsRepository) -> None:
         self.repository = analytics_repository
 
-    def generate_heatmap(
-        self, *, user_id: int, start_date: date, end_date: date
-    ) -> HeatmapResponse:
-        raw_data = self.repository.get_heatmap_data(
-            user_id=user_id, start_date=start_date, end_date=end_date
+    def generate_heatmap(self, *, user_id: int, period: Period) -> HeatmapResponse:
+        minutes_by_day = {
+            totals.day: totals.total_minutes
+            for totals in self.repository.list_day_totals(
+                user_id=user_id, start_date=period.start, end_date=period.end
+            )
+        }
+        day_count = (period.end - period.start).days + 1
+        days = [period.start + timedelta(days=offset) for offset in range(day_count)]
+        return HeatmapResponse(
+            items=[
+                HeatmapPoint(
+                    activity_date=day,
+                    total_minutes=minutes_by_day.get(day, 0),
+                    level=self.level_for(minutes_by_day.get(day, 0)),
+                )
+                for day in days
+            ]
         )
 
-        max_minutes = max((minutes for _, minutes in raw_data), default=0)
-        minutes_by_date = dict(raw_data)
-        items = [
-            HeatmapPoint(
-                activity_date=row_date,
-                total_minutes=minutes,
-                level=self._calculate_level(minutes, max_minutes),
-            )
-            for row_date, minutes in self._iter_heatmap_days(
-                start_date=start_date, end_date=end_date, minutes_by_date=minutes_by_date
-            )
-        ]
-        return HeatmapResponse(items=items)
-
     @staticmethod
-    def _iter_heatmap_days(
-        *, start_date: date, end_date: date, minutes_by_date: dict[date, int]
-    ) -> list[tuple[date, int]]:
-        total_days = (end_date - start_date).days + 1
-        return [
-            (
-                start_date.fromordinal(start_date.toordinal() + offset),
-                minutes_by_date.get(start_date.fromordinal(start_date.toordinal() + offset), 0),
-            )
-            for offset in range(total_days)
-        ]
-
-    @staticmethod
-    def _calculate_level(minutes: int, max_minutes: int) -> int:
-        if max_minutes == 0:
-            return 0
-        ratio = minutes / max_minutes
-        if ratio == 0:
-            return 0
-        if ratio < 0.25:
-            return 1
-        if ratio < 0.5:
-            return 2
-        if ratio < 0.75:
-            return 3
-        return 4
+    def level_for(minutes: int) -> int:
+        return sum(1 for threshold in LEVEL_MINUTES if minutes >= threshold)
